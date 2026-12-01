@@ -103,8 +103,8 @@
 
 /* Row header: the session cell. It undoes the column-header look of .u-table th. */
 .u-sess-table tbody th.u-sess-main {
-  min-width: 13rem;
-  max-width: 24rem;
+  min-width: 12rem;
+  max-width: 18rem;
   padding-top: 0.45rem;
   padding-bottom: 0.45rem;
   border-bottom: 1px solid var(--u-soft);
@@ -220,8 +220,8 @@
   pointer-events: none;
 }
 .u-sess-scrolls tbody th.u-sess-main {
-  min-width: 11rem;
-  max-width: 15rem;
+  min-width: 12rem;
+  max-width: 18rem;
 }
 
 .u-sess-pager {
