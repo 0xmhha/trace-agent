@@ -50,9 +50,11 @@ func (s *Service) methodTable() map[string]handler {
 		usage.MethodExtEvents:    s.handleExtEvents,
 		usage.MethodSetExcluded:  s.handleSetExcluded,
 		usage.MethodSetWindow:    s.handleSetWindow,
-		usage.MethodRescan:       s.handleRescan,
-		usage.MethodClearData:    s.handleClearData,
-		usage.MethodSetExtension: s.handleSetExtension,
+		usage.MethodRescan:         s.handleRescan,
+		usage.MethodClearData:      s.handleClearData,
+		usage.MethodSetExtension:   s.handleSetExtension,
+		usage.MethodSetRootEnabled: s.handleSetRootEnabled,
+		usage.MethodRemoveRoot:     s.handleRemoveRoot,
 	}
 }
 
@@ -130,7 +132,14 @@ func decodeQuery(params json.RawMessage) (usage.Query, error) {
 	if q.BinHours < 0 || q.BinHours > maxBinHours {
 		return q, badRequest("binHours is out of range")
 	}
-	return q, errors.Join(checkRange(q.Range), checkName("project", q.Project, false))
+	if q.Client != "" && !usage.ValidClient(q.Client, false) {
+		return q, badRequest("unknown client")
+	}
+	return q, errors.Join(
+		checkRange(q.Range),
+		checkName("project", q.Project, false),
+		checkName("rootId", q.RootID, false),
+	)
 }
 
 func decodeSessionQuery(params json.RawMessage) (usage.SessionQuery, error) {
@@ -145,12 +154,16 @@ func decodeSessionQuery(params json.RawMessage) (usage.SessionQuery, error) {
 	default:
 		return q, badRequest("unknown sort order")
 	}
+	if q.Client != "" && !usage.ValidClient(q.Client, false) {
+		return q, badRequest("unknown client")
+	}
 	if q.Limit, err = pageLimit(q.Limit); err != nil {
 		return q, err
 	}
 	return q, errors.Join(
 		checkRange(q.Range),
 		checkName("project", q.Project, false),
+		checkName("rootId", q.RootID, false),
 		checkName("search", q.Search, false),
 		checkCursor(q.Cursor),
 	)
@@ -264,6 +277,7 @@ func (s *Service) status(ctx context.Context) (*usage.Status, error) {
 	return &usage.Status{
 		Consent:    settings.Consent,
 		Root:       s.cfg.RootLabel,
+		Roots:      s.activeRoots(settings),
 		WindowDays: settings.WindowDays,
 		// Nothing is being read while collection is off, whatever is pending.
 		Scanning:    settings.Consent && scan.pending,
@@ -348,7 +362,7 @@ func (s *Service) handleSessions(ctx context.Context, params json.RawMessage) (a
 	if err != nil {
 		return nil, err
 	}
-	coverage, err := s.coverage(ctx, usage.Query{Range: q.Range, Project: q.Project})
+	coverage, err := s.coverage(ctx, usage.Query{Range: q.Range, Project: q.Project, Client: q.Client, RootID: q.RootID})
 	if err != nil {
 		return nil, err
 	}
@@ -375,16 +389,65 @@ func (s *Service) handleSession(ctx context.Context, params json.RawMessage) (an
 	if err != nil {
 		return nil, fmt.Errorf("read session: %w", err)
 	}
-	rel, stored, err := s.cfg.Store.StreamFile(ctx, ref.SessionID, "")
+	rel, _, stored, err := s.locateStream(ctx, ref.SessionID, "")
 	if err != nil {
 		return nil, fmt.Errorf("locate transcript: %w", err)
 	}
 	// A session known only through its sub-agents has no root transcript.
 	detail.Source = usage.SourceMissing
 	if stored {
-		detail.Source = s.probeTranscript(rel)
+		detail.Source = s.probeTranscript(ctx, rel)
 	}
+	detail.Insights = s.sessionInsights(detail, ref.Locale)
 	return &detail, nil
+}
+
+func (s *Service) sessionInsights(detail usage.SessionDetail, locale usage.Locale) []usage.Insight {
+	sess := detail.Session
+	var programs []usage.GroupUsage
+	// Synthesize single-session insight input and also evaluate session-specific diagnostics.
+	var cacheRatio *float64
+	if inTok := sess.Tokens.Input + sess.Tokens.CacheRead + sess.Tokens.CacheCreate; inTok > 0 {
+		r := float64(sess.Tokens.CacheRead) / float64(inTok)
+		cacheRatio = &r
+	}
+	from := sess.StartedAt
+	until := sess.LastAt.Add(time.Second)
+	if from.IsZero() || !from.Before(until) {
+		now := s.cfg.Now()
+		from, until = now.Add(-time.Hour), now
+	}
+	report := s.cfg.Evaluate(usage.InsightInput{
+		Locale: locale,
+		Range:  usage.Range{From: from, Until: until},
+		Overview: usage.Overview{
+			Range:         usage.Range{From: from, Until: until},
+			Sessions:      1,
+			Prompts:       sess.Prompts,
+			ModelCalls:    sess.ModelCalls,
+			ToolCalls:     sess.ToolCalls,
+			ToolErrors:    sess.ToolErrors,
+			ToolPending:   sess.ToolPending,
+			Subagents:     sess.Subagents,
+			Compactions:   sess.Compactions,
+			Tokens:        sess.Tokens,
+			CostUSD:       sess.CostUSD,
+			CacheHitRatio: cacheRatio,
+			Models:        detail.Models,
+			Tools:         detail.Tools,
+		},
+		Tools: usage.Tools{
+			Range:      usage.Range{From: from, Until: until},
+			Tools:      detail.Tools,
+			MCPServers: detail.MCPServers,
+			Skills:     detail.Skills,
+			Plugins:    detail.Plugins,
+			Programs:   programs,
+			Hooks:      detail.Hooks,
+		},
+		Sessions: []usage.SessionRow{sess},
+	}, s.cfg.Now())
+	return report.Items
 }
 
 func (s *Service) handleInsights(ctx context.Context, params json.RawMessage) (any, error) {
@@ -404,24 +467,35 @@ func (s *Service) handleInsights(ctx context.Context, params json.RawMessage) (a
 	heaviest, err := s.cfg.Store.Sessions(ctx, usage.SessionQuery{
 		Range:   q.Range,
 		Project: q.Project,
+		Client:  q.Client,
+		RootID:  q.RootID,
 		Sort:    usage.SortTokens,
 		Limit:   usage.MaxInsightSessions,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("read sessions: %w", err)
 	}
+	var toolSessions, progSessions map[string][]string
+	if enricher, ok := s.cfg.Store.(SessionEnricher); ok {
+		toolSessions, progSessions, err = enricher.ToolSessions(ctx, q)
+		if err != nil {
+			return nil, fmt.Errorf("read tool sessions: %w", err)
+		}
+	}
 	sources, rejected, err := s.cfg.Store.ExtSources(ctx, q)
 	if err != nil {
 		return nil, fmt.Errorf("read extension sources: %w", err)
 	}
 	report := s.cfg.Evaluate(usage.InsightInput{
-		Locale:      q.Locale,
-		Range:       q.Range,
-		Overview:    overview,
-		Tools:       tools,
-		Sessions:    heaviest.Items,
-		Ext:         sources,
-		ExtRejected: rejected,
+		Locale:          q.Locale,
+		Range:           q.Range,
+		Overview:        overview,
+		Tools:           tools,
+		Sessions:        heaviest.Items,
+		ToolSessions:    toolSessions,
+		ProgramSessions: progSessions,
+		Ext:             sources,
+		ExtRejected:     rejected,
 	}, s.cfg.Now())
 	report.Coverage = overview.Coverage
 	return &report, nil
@@ -461,6 +535,55 @@ type setExcludedRequest struct {
 
 type setEnabledRequest struct {
 	Enabled *bool `json:"enabled"`
+}
+
+type setRootEnabledRequest struct {
+	RootID  string `json:"rootId"`
+	Enabled *bool  `json:"enabled"`
+}
+
+func (s *Service) handleSetRootEnabled(ctx context.Context, params json.RawMessage) (any, error) {
+	rs, ok := s.cfg.Store.(RootStore)
+	if !ok {
+		return nil, ErrRootsUnavailable
+	}
+	request, err := decode[setRootEnabledRequest](params)
+	if err != nil {
+		return nil, err
+	}
+	if err = checkName("rootId", request.RootID, true); err != nil {
+		return nil, err
+	}
+	if request.Enabled == nil {
+		return nil, badRequest("enabled is required")
+	}
+	if err = rs.SetRootEnabled(ctx, request.RootID, *request.Enabled); err != nil {
+		return nil, fmt.Errorf("store root enabled: %w", err)
+	}
+	s.invalidate()
+	if *request.Enabled {
+		s.signal()
+	}
+	return s.status(ctx)
+}
+
+func (s *Service) handleRemoveRoot(ctx context.Context, params json.RawMessage) (any, error) {
+	rs, ok := s.cfg.Store.(RootStore)
+	if !ok {
+		return nil, ErrRootsUnavailable
+	}
+	request, err := decode[usage.RemoveRoot](params)
+	if err != nil {
+		return nil, err
+	}
+	if err = checkName("rootId", request.RootID, true); err != nil {
+		return nil, err
+	}
+	if err = rs.RemoveCustomRoot(ctx, request.RootID); err != nil {
+		return nil, fmt.Errorf("remove custom root: %w", err)
+	}
+	s.invalidate()
+	return s.status(ctx)
 }
 
 func (s *Service) handleSetExcluded(ctx context.Context, params json.RawMessage) (any, error) {

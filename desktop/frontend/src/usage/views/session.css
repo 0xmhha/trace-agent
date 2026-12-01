@@ -464,3 +464,20 @@
   color: var(--u-ink);
   font-variant-numeric: tabular-nums;
 }
+.u-sd-summary {
+  color: var(--u-muted);
+  font-size: 0.82rem;
+  overflow-wrap: anywhere;
+}
+.u-sd-cmd {
+  margin: 0.35rem 0 0.25rem;
+  padding: 0.35rem 0.55rem;
+  border: 1px solid var(--u-line);
+  border-radius: 4px;
+  background: var(--u-soft);
+  font-family: var(--u-mono);
+  font-size: 0.8rem;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

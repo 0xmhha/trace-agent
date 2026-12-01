@@ -14,6 +14,7 @@ import {
 } from '../ui'
 import { BarList, type BarRow } from './dashboard/BarList'
 import { CacheMeter } from './dashboard/CacheMeter'
+import { ClientOverviewCard } from './dashboard/ClientOverviewCard'
 import { HeatMap } from './dashboard/HeatMap'
 import { InsightTeaser } from './dashboard/InsightTeaser'
 import { KpiRow } from './dashboard/KpiRow'
@@ -76,14 +77,29 @@ function Cards(
   const { overview: o, route, navigate } = p
   const models = modelRows(o.models)
   const tools = toolRows(o.tools)
-  // Leaving the dashboard keeps the period and project but drops its own tab.
+  // Leaving the dashboard keeps the period, client, folder and project, dropping its own tab.
   const open = (view: UsageView, project = route.project) =>
-    navigate({ view, days: route.days, project })
+    navigate({ view, days: route.days, project, client: route.client, rootId: route.rootId })
 
   return (
     <>
       <KpiRow overview={o} onSessions={() => open('sessions')} onTools={() => open('tools')} />
       <div className="u-grid u-dash-grid">
+        {(o.clients?.length ?? 0) > 0 && (
+          <ClientOverviewCard
+            clients={o.clients ?? []}
+            coverage={o.coverage}
+            onSelect={(client) =>
+              navigate({
+                view: 'sessions',
+                days: route.days,
+                project: route.project,
+                client,
+                rootId: route.rootId,
+              })
+            }
+          />
+        )}
         <TrendChart
           className="u-span-12"
           series={o.series}
@@ -148,15 +164,23 @@ function Cards(
 
 /** The dashboard view: headline numbers, trend, breakdowns and an insight preview. */
 export function Dashboard({ api, route, navigate, range, refresh }: ViewProps) {
-  const query = { range, project: route.project }
-  const deps = [api, range, route.project, refresh]
+  const query = { range, project: route.project, client: route.client, rootId: route.rootId }
+  const deps = [api, range, route.project, route.client, route.rootId, refresh]
   const overview = useLoad(() => api.overview(query), deps)
   const insights = useLoad(() => api.insights(query), deps)
   const teaser = (
     <InsightTeaser
       className="u-span-4"
       insights={insights}
-      onOpen={() => navigate({ view: 'insights', days: route.days, project: route.project })}
+      onOpen={() =>
+        navigate({
+          view: 'insights',
+          days: route.days,
+          project: route.project,
+          client: route.client,
+          rootId: route.rootId,
+        })
+      }
     />
   )
 

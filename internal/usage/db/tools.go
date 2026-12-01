@@ -62,7 +62,7 @@ func (s *Store) Tools(ctx context.Context, q usage.Query) (usage.Tools, error) {
 		}},
 		{&out.Plugins, aggGroupSpec{label: "c.plugin", filter: "c.plugin <> ''", tokens: "m.plugin"}},
 		{&out.Subagents, aggGroupSpec{label: "c.subagent_type", filter: "c.category = '" + string(usage.ToolAgent) + "'"}},
-		{&out.Programs, aggGroupSpec{label: "c.target", filter: "c.name = '" + usage.ToolNameBash + "' AND c.target <> ''"}},
+		{&out.Programs, aggGroupSpec{label: "c.target", filter: "c.target <> ''"}},
 	}
 	for _, group := range groups {
 		if *group.dst, err = s.aggGroupRows(ctx, sc, group.spec); err != nil {
@@ -246,4 +246,60 @@ func (s *Store) aggHookRows(ctx context.Context, sc aggScope) ([]usage.HookUsage
 		return nil, err
 	}
 	return hooks, nil
+}
+
+// ToolSessions maps failing tool names (or MCP servers) and executed shell
+// programs in the query range to the session IDs where they occurred most
+// frequently, enabling direct session drill-down from aggregate insights.
+func (s *Store) ToolSessions(ctx context.Context, q usage.Query) (byTool map[string][]string, byProgram map[string][]string, err error) {
+	sc, err := aggNewScope(q)
+	if err != nil {
+		return nil, nil, err
+	}
+	byTool = make(map[string][]string)
+	byProgram = make(map[string][]string)
+
+	const maxPerSubject = 5
+	errQuery := `SELECT subject, session_id FROM (
+		SELECT c.name AS subject, c.session_id AS session_id, COUNT(*) AS n
+		FROM tool_call c JOIN tool_result r ON ` + aggResultJoin + `
+		WHERE ` + aggInRange("c") + ` AND r.is_error = 1
+		GROUP BY c.name, c.session_id
+		UNION ALL
+		SELECT 'mcp:' || c.mcp_server, c.session_id, COUNT(*)
+		FROM tool_call c JOIN tool_result r ON ` + aggResultJoin + `
+		WHERE ` + aggInRange("c") + ` AND r.is_error = 1 AND c.mcp_server <> ''
+		GROUP BY c.mcp_server, c.session_id
+	) ORDER BY subject ASC, n DESC, session_id ASC`
+	if err := s.aggQuery(ctx, errQuery, sc.args(), func(rows *sql.Rows) error {
+		var subj, sid string
+		if scanErr := rows.Scan(&subj, &sid); scanErr != nil {
+			return scanErr
+		}
+		if len(byTool[subj]) < maxPerSubject {
+			byTool[subj] = append(byTool[subj], sid)
+		}
+		return nil
+	}); err != nil {
+		return nil, nil, fmt.Errorf("query tool error sessions: %w", err)
+	}
+
+	progQuery := `SELECT c.target, c.session_id
+		FROM tool_call c
+		WHERE ` + aggInRange("c") + ` AND c.target <> ''
+		GROUP BY c.target, c.session_id
+		ORDER BY c.target ASC, COUNT(*) DESC, c.session_id ASC`
+	if err := s.aggQuery(ctx, progQuery, sc.args(), func(rows *sql.Rows) error {
+		var prog, sid string
+		if scanErr := rows.Scan(&prog, &sid); scanErr != nil {
+			return scanErr
+		}
+		if len(byProgram[prog]) < maxPerSubject {
+			byProgram[prog] = append(byProgram[prog], sid)
+		}
+		return nil
+	}); err != nil {
+		return nil, nil, fmt.Errorf("query program sessions: %w", err)
+	}
+	return byTool, byProgram, nil
 }

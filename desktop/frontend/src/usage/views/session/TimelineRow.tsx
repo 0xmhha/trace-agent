@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react'
-import { formatNumber, t } from '../../../i18n'
-import type { ExtEvent, TimelineItem } from '../../types'
-import { Pill, fmtMs } from '../../ui'
+import { formatNumber, t, type MessageKey } from '../../../i18n'
+import type { DeliveryState, ExtEvent, TimelineItem } from '../../types'
+import { Pill, fmtMs, type Tone } from '../../ui'
 import { ExtAttributes } from './ExtAttributes'
 import {
   categoryLabels,
@@ -23,10 +23,27 @@ import {
 
 /** True for the rows the "errors only" toggle keeps. */
 export function isErrorItem(item: TimelineItem): boolean {
-  if (item.tool?.isError) return true
+  if (item.tool?.isError || item.tool?.delivery === 'pending' || item.tool?.delivery === 'error')
+    return true
   if (item.hook && (item.hook.status === 'error' || item.hook.status === 'blocked')) return true
   if (item.ext && (item.ext.status === 'error' || item.ext.level === 'error')) return true
   return false
+}
+
+const deliveryLabels: Record<DeliveryState, MessageKey> = {
+  delivered: 'session.deliveryDelivered',
+  error: 'session.deliveryError',
+  pending: 'session.deliveryPending',
+  truncated: 'session.deliveryTruncated',
+  orphan: 'session.deliveryOrphan',
+}
+
+const deliveryTones: Record<DeliveryState, Tone> = {
+  delivered: 'good',
+  error: 'bad',
+  pending: 'warn',
+  truncated: 'warn',
+  orphan: 'muted',
 }
 
 /**
@@ -114,14 +131,23 @@ function partsOf(item: TimelineItem): Parts {
           <>
             <code className="u-sd-name">{tool.name}</code>
             <Pill tone="muted">{labelOf(categoryLabels, tool.category)}</Pill>
+            {tool.delivery && (
+              <Pill tone={deliveryTones[tool.delivery]}>{t(deliveryLabels[tool.delivery])}</Pill>
+            )}
+            {tool.summary && <span className="u-sd-summary">{tool.summary}</span>}
           </>
         ),
-        body: tool?.input ? (
-          <Fold summary={t('session.showInput')}>
-            <TextBlock text={tool.input} mono />
-          </Fold>
-        ) : (
-          <p className="u-sd-line u-sd-dim">{t('session.noInput')}</p>
+        body: (
+          <>
+            {tool?.command && <pre className="u-sd-cmd">{'$ ' + tool.command}</pre>}
+            {tool?.input ? (
+              <Fold summary={t('session.showInput')}>
+                <TextBlock text={tool.input} mono />
+              </Fold>
+            ) : (
+              !tool?.command && <p className="u-sd-line u-sd-dim">{t('session.noInput')}</p>
+            )}
+          </>
         ),
       }
     case 'tool_result':
@@ -133,6 +159,9 @@ function partsOf(item: TimelineItem): Parts {
             <Pill tone={tool.isError ? 'bad' : 'good'}>
               {t(tool.isError ? 'session.statusError' : 'session.statusSuccess')}
             </Pill>
+            {tool.delivery === 'orphan' && (
+              <Pill tone="muted">{t('session.deliveryOrphan')}</Pill>
+            )}
             {tool.durationMs != null && <span className="u-sd-num">{fmtMs(tool.durationMs)}</span>}
           </>
         ),

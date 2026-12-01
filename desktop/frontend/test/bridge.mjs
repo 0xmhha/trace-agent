@@ -36,6 +36,7 @@ function install({ headers }) {
         EnableUsageWatch: native('EnableUsageWatch', false),
         DisableUsageWatch: native('DisableUsageWatch'),
         CopyExtensionSettings: native('CopyExtensionSettings'),
+        PickUsageRoot: native('PickUsageRoot', ''),
       },
     },
   }

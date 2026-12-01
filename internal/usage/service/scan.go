@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/0xmhha/trace-agent/internal/usage"
+	"github.com/0xmhha/trace-agent/internal/usage/provider"
 )
 
 // Transcript layout under the root:
@@ -49,8 +50,11 @@ type fileStamp struct {
 	modTime time.Time
 }
 
-// candidate is one transcript file found under the root.
+// candidate is one transcript file found under a watched root. relPath is
+// always relative to rootPath (while ref.Path is the stored cursor key).
 type candidate struct {
+	rootPath  string
+	relPath   string
 	ref       usage.FileRef
 	sessionID string
 	agentID   string
@@ -82,6 +86,10 @@ func (s *Service) pass(ctx context.Context) (consented bool, err error) {
 	}
 	p.excluded = keySet(settings.Excluded)
 	p.windowFrom = windowStart(s.cfg.Now(), settings.WindowDays)
+
+	if len(s.cfg.Roots) > 0 || len(settings.CustomRoots) > 0 || len(settings.DisabledRoots) > 0 {
+		return s.passMultiRoots(ctx, p, settings)
+	}
 
 	root, err := os.OpenRoot(s.cfg.Root)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -116,6 +124,83 @@ func (s *Service) pass(ctx context.Context) (consented bool, err error) {
 		s.fileDone()
 	}
 	s.finishPass(p, files)
+	return true, errors.Join(p.errs...)
+}
+
+func (s *Service) passMultiRoots(ctx context.Context, p *passState, settings usage.Settings) (bool, error) {
+	roots := s.activeRoots(settings)
+	primaryID := s.primaryRootID()
+	type mountedCandidate struct {
+		root *os.Root
+		cand candidate
+	}
+	var (
+		opened []*os.Root
+		items  []mountedCandidate
+		all    []candidate
+	)
+	defer func() {
+		for _, r := range opened {
+			_ = r.Close()
+		}
+	}()
+
+	for _, src := range roots {
+		if err := ctx.Err(); err != nil {
+			return true, err
+		}
+		if !src.Enabled {
+			continue
+		}
+		r, err := os.OpenRoot(src.Path)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			p.complete = false
+			p.errs = append(p.errs, fmt.Errorf("open root %s: %w", src.Label, err))
+			continue
+		}
+		opened = append(opened, r)
+		discovered, discErr := provider.Discover(ctx, r, src, primaryID, p.excluded)
+		if discErr != nil {
+			if ctx.Err() != nil {
+				return true, ctx.Err()
+			}
+			p.complete = false
+			p.errs = append(p.errs, fmt.Errorf("discover %s: %w", src.Label, discErr))
+		}
+		for _, dc := range discovered {
+			_, relSlash := usage.SplitStoredPath(dc.Ref.Path, primaryID)
+			c := candidate{
+				rootPath:  src.Path,
+				relPath:   relSlash,
+				ref:       dc.Ref,
+				sessionID: dc.SessionID,
+				agentID:   dc.AgentID,
+			}
+			items = append(items, mountedCandidate{root: r, cand: c})
+			all = append(all, c)
+		}
+	}
+
+	s.setTotal(len(items))
+	for _, item := range items {
+		if err := ctx.Err(); err != nil {
+			return true, err
+		}
+		if _, skip := p.excluded[item.cand.ref.ProjectKey]; !skip {
+			switch next, stopErr := s.settle(ctx, p, item.cand, s.scanFile(ctx, item.root, p, item.cand)); next {
+			case stopWithdrawn:
+				return false, nil
+			case stopFailed:
+				return true, stopErr
+			case proceed:
+			}
+		}
+		s.fileDone()
+	}
+	s.finishPass(p, all)
 	return true, errors.Join(p.errs...)
 }
 
@@ -195,7 +280,11 @@ func (s *Service) scanFile(ctx context.Context, root *os.Root, p *passState, fil
 		s.remember(p, file.ref)
 		return nil
 	}
-	f, info, err := openRegular(root, file.ref.Path)
+	rel := file.relPath
+	if rel == "" {
+		rel = file.ref.Path
+	}
+	f, info, err := openRegular(root, rel)
 	if err != nil {
 		return fmt.Errorf("open transcript: %w", err)
 	}
@@ -223,6 +312,8 @@ func (s *Service) scanFile(ctx context.Context, root *os.Root, p *passState, fil
 			return fmt.Errorf("seek transcript: %w", err)
 		}
 		batch, scanErr := s.cfg.Scan(f, usage.ScanInput{
+			Client:    file.ref.Client,
+			RootID:    file.ref.RootID,
 			SessionID: file.sessionID,
 			AgentID:   file.agentID,
 			Base:      offset,

@@ -29,6 +29,9 @@ const (
 	ruleSingleModel        ruleID = "single-model"
 	ruleExtErrorRate       ruleID = "ext-error-rate"
 	ruleExtRejected        ruleID = "ext-rejected"
+	ruleUnansweredTools    ruleID = "unanswered-tool-calls"
+	ruleHighErrorSession   ruleID = "high-error-session"
+	ruleBroadPromptChurn   ruleID = "broad-prompt-churn"
 )
 
 // subjectSeparator joins a rule ID and a subject into an insight ID.
@@ -62,6 +65,9 @@ func rules() []rule {
 		{ruleSingleModel, usage.CategoryCost, evalSingleModel},
 		{ruleExtErrorRate, usage.CategoryExtension, evalExtErrorRate},
 		{ruleExtRejected, usage.CategoryExtension, evalExtRejected},
+		{ruleUnansweredTools, usage.CategoryReliability, evalUnansweredTools},
+		{ruleHighErrorSession, usage.CategoryReliability, evalHighErrorSession},
+		{ruleBroadPromptChurn, usage.CategoryWorkflow, evalBroadPromptChurn},
 	}
 }
 

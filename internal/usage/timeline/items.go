@@ -253,6 +253,16 @@ func resultItem(ctx lineContext, index int, b contentBlock, reported int64, st *
 	if known {
 		tool.Name, tool.Category = call.Name, call.Category
 	}
+	switch {
+	case b.IsError:
+		tool.Delivery = usage.DeliveryError
+	case !known && b.ToolUseID != "":
+		tool.Delivery = usage.DeliveryOrphan
+	case it.Truncated:
+		tool.Delivery = usage.DeliveryTruncated
+	default:
+		tool.Delivery = usage.DeliveryDelivered
+	}
 	switch at := unixMillis(ctx.at); {
 	case reported > 0:
 		tool.DurationMs = &reported
@@ -304,6 +314,7 @@ func assistantItems(ctx lineContext, raw rawLine, st *state) ([]usage.TimelineIt
 			it := ctx.item(usage.ItemToolCall, i)
 			name := label(b.Name)
 			tool := &usage.TimelineTool{UseID: label(b.ID), Name: name, Category: categoryOf(name)}
+			tool.Command, tool.Summary = toolCallMeta(name, b.Input)
 			tool.Input, it.Truncated, it.Masked = maskInput(b.Input)
 			it.Tool = tool
 			msg.attachUsage(&it, model, st)
@@ -312,6 +323,46 @@ func assistantItems(ctx lineContext, raw rawLine, st *state) ([]usage.TimelineIt
 		}
 	}
 	return items, nil
+}
+
+// toolCallMeta extracts a masked shell command and a short operational summary
+// from raw tool arguments without persisting anything.
+func toolCallMeta(name string, raw json.RawMessage) (command, summary string) {
+	if len(raw) == 0 || raw[0] != '{' {
+		return "", ""
+	}
+	var fields struct {
+		Command     string `json:"command"`
+		CommandLine string `json:"CommandLine"`
+		Cmd         string `json:"cmd"`
+		Description string `json:"description"`
+		ToolSummary string `json:"toolSummary"`
+		FilePath    string `json:"file_path"`
+		Path        string `json:"Path"`
+		Pattern     string `json:"pattern"`
+		Skill       string `json:"skill"`
+	}
+	if json.Unmarshal(raw, &fields) != nil {
+		return "", ""
+	}
+	if usage.IsShellTool(name) {
+		rawCmd := fields.Command
+		if rawCmd == "" {
+			rawCmd = fields.CommandLine
+		}
+		if rawCmd == "" {
+			rawCmd = fields.Cmd
+		}
+		command = usage.MaskCommand(rawCmd)
+	}
+	for _, candidate := range []string{fields.Description, fields.ToolSummary, fields.FilePath, fields.Path, fields.Pattern, fields.Skill} {
+		if candidate != "" {
+			masked, _ := usage.Mask(usage.CutRunes(candidate, 2*usage.MaxLabelLen))
+			summary = label(masked)
+			break
+		}
+	}
+	return command, summary
 }
 
 // attachUsage puts the model and the token usage of the call on its first

@@ -69,6 +69,7 @@ export const en = {
 
   // Header.
   metaProject: 'Project',
+  metaClient: 'Client',
   metaBranch: 'Branch',
   metaEntrypoint: 'Entry point',
   metaTime: 'Time',
@@ -86,6 +87,8 @@ export const en = {
   costUnrecorded: 'The client did not record a cost. It is not estimated.',
   costRecorded: 'Recorded by the client.',
   statToolCalls: 'Tool calls',
+  statToolPendingHint: '{n} without response',
+  statToolAllDelivered: 'All responses delivered',
   statToolFailures: 'Tool failures',
   noToolCalls: 'No tool calls.',
   failureRate: 'Failure rate {pct}',
@@ -238,6 +241,14 @@ export const en = {
   readingOlder: 'Reading earlier events.',
   extLoaded_one: 'Loaded {n} of {total} event.',
   extLoaded_other: 'Loaded {n} of {total} events.',
+
+  deliveryDelivered: 'Delivered',
+  deliveryError: 'Error response',
+  deliveryPending: 'No response',
+  deliveryTruncated: 'Truncated',
+  deliveryOrphan: 'Unmatched result',
+  diagnosticsTitle: 'Session diagnostics and habit analysis',
+  diagnosticsHint: 'Patterns, errors and unanswered calls linked to this session.',
 } as const satisfies Record<string, string>
 
 export const ko: Record<keyof typeof en, string> = {
@@ -461,4 +472,15 @@ export const ko: Record<keyof typeof en, string> = {
   readingOlder: '이전 이벤트를 읽는 중입니다.',
   extLoaded_one: '전체 {total}건 중 {n}건을 불러왔습니다.',
   extLoaded_other: '전체 {total}건 중 {n}건을 불러왔습니다.',
+
+  metaClient: '클라이언트',
+  statToolPendingHint: '응답 미전달 {n}건',
+  statToolAllDelivered: '모든 응답 전달됨',
+  deliveryDelivered: '응답 전달됨',
+  deliveryError: '오류 응답',
+  deliveryPending: '응답 미전달',
+  deliveryTruncated: '잘린 응답',
+  deliveryOrphan: '호출 미확인 결과',
+  diagnosticsTitle: '이 세션의 진단 및 사용 습관 분석',
+  diagnosticsHint: '이 세션과 연결된 도구 오류, 응답 미전달, 비효율 패턴입니다.',
 }

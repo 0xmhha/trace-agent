@@ -65,6 +65,7 @@ type usageService interface {
 type openParams struct {
 	root      string
 	rootLabel string
+	client    string
 	dbPath    string
 	days      int
 	now       func() time.Time
@@ -143,6 +144,7 @@ func collect(ctx context.Context, cfg config, d deps, log logger) (out []byte, e
 	svc, closeStore, err := d.open(ctx, openParams{
 		root:      cfg.root,
 		rootLabel: cfg.rootLabel,
+		client:    cfg.client,
 		dbPath:    dbPath,
 		days:      cfg.days,
 		now:       d.now,
@@ -291,9 +293,14 @@ func reportRange(now time.Time, loc *time.Location, days int) usage.Range {
 // with the keys in section order.
 func buildReport(ctx context.Context, svc usageService, cfg config, d deps) ([]byte, error) {
 	span := reportRange(d.now(), d.location, cfg.days)
+	var clientFilter usage.AgentClient
+	switch usage.AgentClient(cfg.client) {
+	case usage.ClientClaude, usage.ClientAntigravity, usage.ClientCodex:
+		clientFilter = usage.AgentClient(cfg.client)
+	}
 	query := reportQuery{
-		aggregate: usage.Query{Range: span, Project: cfg.project},
-		sessions:  usage.SessionQuery{Range: span, Project: cfg.project, Sort: usage.SortLast, Limit: cfg.sessions},
+		aggregate: usage.Query{Range: span, Project: cfg.project, Client: clientFilter},
+		sessions:  usage.SessionQuery{Range: span, Project: cfg.project, Client: clientFilter, Sort: usage.SortLast, Limit: cfg.sessions},
 	}
 	var object bytes.Buffer
 	object.WriteByte('{')

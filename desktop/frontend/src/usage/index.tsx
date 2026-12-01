@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { errorText, formatNumber, t, type MessageKey } from '../i18n'
 import type { UsageApi } from './api'
-import type { Range, Status } from './types'
+import { CLIENT_IDS, clientLabel, isKnownClient } from './clients'
+import type { AgentClient, Range, Status } from './types'
 import { Card, ErrorNote, lastDays, useLoad } from './ui'
 import { Dashboard } from './views/Dashboard'
 import { Sessions } from './views/Sessions'
@@ -27,6 +28,8 @@ export interface UsageRoute {
   tab?: string
   days?: number
   project?: string
+  client?: Exclude<AgentClient, 'auto'>
+  rootId?: string
 }
 
 /**
@@ -110,6 +113,10 @@ export function parseUsageHash(hash: string): UsageRoute | null {
   if ((dayOptions as readonly number[]).includes(days)) route.days = days
   const project = params.get('project')
   if (project) route.project = project
+  const client = params.get('client')
+  if (isKnownClient(client)) route.client = client
+  const rootId = params.get('root')
+  if (rootId) route.rootId = rootId
   const tab = params.get('tab')
   if (tab) route.tab = tab
   return route
@@ -119,6 +126,8 @@ export function usageHash(route: UsageRoute): string {
   const params = new URLSearchParams()
   if (route.days && route.days !== DEFAULT_DAYS) params.set('days', String(route.days))
   if (route.project) params.set('project', route.project)
+  if (route.client) params.set('client', route.client)
+  if (route.rootId) params.set('root', route.rootId)
   if (route.tab) params.set('tab', route.tab)
   const query = params.toString()
   return (
@@ -223,7 +232,14 @@ export function UsagePage(p: {
   // The range end moves only when the data or the selection changes, so a
   // status poll alone does not refetch every page.
   const range = useMemo(() => lastDays(days), [days, refresh])
-  const projects = useLoad(() => api.projects({ range }), [api, range])
+  const projects = useLoad(
+    () => api.projects({ range, client: route.client, rootId: route.rootId }),
+    [api, range, route.client, route.rootId],
+  )
+  const enabledRoots = useMemo(
+    () => (status?.roots ?? []).filter((r) => r.enabled),
+    [status?.roots],
+  )
 
   const props: ViewProps = { api, route, navigate, range, status, refresh, onStatus: setStatus }
   const ranged = route.view !== 'session' && route.view !== 'settings'
@@ -246,6 +262,41 @@ export function UsagePage(p: {
               ))}
             </select>
           </label>
+          <label>
+            {t('usage.client')}
+            <select
+              value={route.client ?? ''}
+              onChange={(e) =>
+                navigate({
+                  ...route,
+                  client: isKnownClient(e.target.value) ? e.target.value : undefined,
+                })
+              }
+            >
+              <option value="">{t('usage.allClients')}</option>
+              {CLIENT_IDS.map((c) => (
+                <option key={c} value={c}>
+                  {clientLabel(c)}
+                </option>
+              ))}
+            </select>
+          </label>
+          {enabledRoots.length > 1 && (
+            <label>
+              {t('usage.folder')}
+              <select
+                value={route.rootId ?? ''}
+                onChange={(e) => navigate({ ...route, rootId: e.target.value || undefined })}
+              >
+                <option value="">{t('usage.allFolders')}</option>
+                {enabledRoots.map((r) => (
+                  <option key={r.id} value={r.id}>
+                    {clientLabel(r.client)} · {r.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
           <label>
             {t('usage.project')}
             <select

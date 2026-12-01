@@ -2,6 +2,50 @@ package usage
 
 import "time"
 
+// AgentClient identifies the AI coding agent client that produced a session.
+type AgentClient string
+
+// Supported agent clients. ClientAuto lets a custom directory detect the
+// transcript format per file.
+const (
+	ClientClaude      AgentClient = "claude"
+	ClientAntigravity AgentClient = "antigravity"
+	ClientCodex       AgentClient = "codex"
+	ClientAuto        AgentClient = "auto"
+)
+
+// KnownClients returns the concrete agent clients in display order.
+func KnownClients() []AgentClient {
+	return []AgentClient{ClientClaude, ClientAntigravity, ClientCodex}
+}
+
+// ValidClient reports whether c is a supported concrete client or ClientAuto
+// when allowAuto is set.
+func ValidClient(c AgentClient, allowAuto bool) bool {
+	switch c {
+	case ClientClaude, ClientAntigravity, ClientCodex:
+		return true
+	case ClientAuto:
+		return allowAuto
+	}
+	return false
+}
+
+// EffectiveClient normalizes an empty or auto client to ClientClaude.
+func EffectiveClient(c AgentClient) AgentClient {
+	switch c {
+	case ClientAntigravity, ClientCodex:
+		return c
+	default:
+		return ClientClaude
+	}
+}
+
+// DefaultRootID returns the stable identifier of a client's default root.
+func DefaultRootID(c AgentClient) string {
+	return "default:" + string(EffectiveClient(c))
+}
+
 // ToolCategory classifies a tool call by where the tool comes from.
 type ToolCategory string
 
@@ -25,12 +69,20 @@ const (
 	HookUnknown HookStatus = "unknown"
 )
 
-// Tool names with a dedicated category or a derived Target.
+// Tool names with a dedicated category or a derived Target across clients.
 const (
-	ToolNameSkill = "Skill"
-	ToolNameAgent = "Agent"
-	ToolNameTask  = "Task"
-	ToolNameBash  = "Bash"
+	ToolNameSkill          = "Skill"
+	ToolNameAgent          = "Agent"
+	ToolNameTask           = "Task"
+	ToolNameBash           = "Bash"
+	ToolNameRunCommand     = "run_command"
+	ToolNameInvokeSubagent = "invoke_subagent"
+	ToolNameExecCommand    = "exec_command"
+	ToolNameShell          = "shell"
+	ToolNameShellCommand   = "shell_command"
+	ToolNameLocalShell     = "local_shell_call"
+	ToolNameSpawnAgent     = "spawn_agent"
+	ToolNameSpawnAgentV1   = "multi_agent_v1.spawn_agent"
 	// MCPToolPrefix starts every MCP tool name: mcp__<server>__<tool>.
 	MCPToolPrefix = "mcp__"
 	// MCPPluginPrefix starts the server part of a plugin-provided MCP tool:
@@ -42,10 +94,13 @@ const (
 // SessionID and AgentID are derived from the file name by the caller; lines
 // that name a different session (history copied from another transcript) are
 // passed over and counted in Batch.Foreign. An empty SessionID disables that
-// filter. Base is the absolute offset the reader is positioned at. MaxBytes
-// stops the scan at the first line boundary at or after that many bytes;
-// zero or less means until EOF.
+// filter. Client selects the format decoder (empty defaults to ClientClaude).
+// Base is the absolute offset the reader is positioned at. MaxBytes stops the
+// scan at the first line boundary at or after that many bytes; zero or less
+// means until EOF.
 type ScanInput struct {
+	Client    AgentClient
+	RootID    string
 	SessionID string
 	AgentID   string
 	Base      int64
@@ -59,6 +114,8 @@ type ScanInput struct {
 // no line in the batch carried one; a zero time never overwrites a stored one.
 // Title is passed through Mask, and every label is cut to MaxLabelLen.
 type SessionPatch struct {
+	Client        AgentClient
+	RootID        string
 	SessionID     string
 	AgentID       string
 	AgentType     string
@@ -208,10 +265,12 @@ type Batch struct {
 	NextOffset  int64
 }
 
-// FileRef identifies one transcript file under the watched root. Path is
-// relative to the root and uses forward slashes. ProjectKey is the first
-// path segment.
+// FileRef identifies one transcript file under a watched root. Path is the
+// stored cursor key (relative to the primary root, or prefixed with RootID for
+// additional roots) and uses forward slashes. ProjectKey groups related streams.
 type FileRef struct {
+	RootID     string
+	Client     AgentClient
 	Path       string
 	ProjectKey string
 	Size       int64

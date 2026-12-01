@@ -49,13 +49,15 @@ const (
 // The four fragments that turn sessRowsTemplate into the list query (rows in
 // a time range) or the detail query (rows of one session).
 const (
-	sessListCond     = "at_ms >= ?1 AND at_ms < ?2"
-	sessListToolCond = "c.at_ms >= ?1 AND c.at_ms < ?2"
+	sessListCond     = "at_ms >= ?1 AND at_ms < ?2 AND (?5 = '' OR client = ?5) AND (?6 = '' OR root_id = ?6)"
+	sessListToolCond = "c.at_ms >= ?1 AND c.at_ms < ?2 AND (?5 = '' OR c.client = ?5) AND (?6 = '' OR c.root_id = ?6)"
 	// A root session is in range when a model call or a prompt of any of its
 	// agents falls into the range; see db.go.
 	sessListIDs    = "SELECT session_id FROM mc UNION SELECT session_id FROM pr"
 	sessListFilter = `WHERE (?3 = '' OR project_key = ?3)
-	  AND (?4 = '' OR title LIKE ?4 ESCAPE '\' OR project_path LIKE ?4 ESCAPE '\')`
+	  AND (?4 = '' OR title LIKE ?4 ESCAPE '\' OR project_path LIKE ?4 ESCAPE '\')
+	  AND (?5 = '' OR client = ?5)
+	  AND (?6 = '' OR root_id = ?6)`
 
 	sessDetailCond     = "session_id = ?1"
 	sessDetailToolCond = "c.session_id = ?1"
@@ -74,13 +76,14 @@ WITH mc AS (
 	       SUM(input) AS input, SUM(output) AS output,
 	       SUM(cache_read) AS cache_read, SUM(cache_create) AS cache_create,
 	       COUNT(DISTINCT CASE WHEN agent_id <> '' THEN agent_id END) AS subagents,
-	       MIN(project_key) AS project_key
+	       MIN(project_key) AS project_key, MIN(client) AS client, MIN(root_id) AS root_id
 	FROM model_call WHERE %[1]s GROUP BY session_id),
 pr AS (
-	SELECT session_id, COUNT(*) AS n, MIN(project_key) AS project_key
+	SELECT session_id, COUNT(*) AS n, MIN(project_key) AS project_key, MIN(client) AS client, MIN(root_id) AS root_id
 	FROM prompt WHERE %[1]s GROUP BY session_id),
 tc AS (
-	SELECT c.session_id, COUNT(*) AS n, COALESCE(SUM(r.is_error), 0) AS errors
+	SELECT c.session_id, COUNT(*) AS n, COALESCE(SUM(r.is_error), 0) AS errors,
+	       COALESCE(SUM(r.key IS NULL), 0) AS pending
 	FROM tool_call c
 	LEFT JOIN tool_result r ON r.session_id = c.session_id AND r.key = c.key
 	WHERE %[2]s GROUP BY c.session_id),
@@ -90,10 +93,13 @@ ids AS (%[3]s),
 st AS (
 	SELECT session_id,
 	       COALESCE(MIN(CASE WHEN first_ms > 0 THEN first_ms END), 0) AS first_ms,
-	       MAX(last_ms) AS last_ms, MIN(project_key) AS project_key
+	       MAX(last_ms) AS last_ms, MIN(project_key) AS project_key,
+	       MIN(client) AS client, MIN(root_id) AS root_id
 	FROM stream WHERE session_id IN (SELECT session_id FROM ids) GROUP BY session_id),
 sess AS (
 	SELECT ids.session_id AS id,
+	       COALESCE(NULLIF(root.client, ''), NULLIF(st.client, ''), NULLIF(mc.client, ''), NULLIF(pr.client, ''), 'claude') AS client,
+	       COALESCE(NULLIF(root.root_id, ''), NULLIF(st.root_id, ''), NULLIF(mc.root_id, ''), NULLIF(pr.root_id, ''), '') AS root_id,
 	       COALESCE(root.title, '') AS title,
 	       COALESCE(root.project_key, st.project_key, mc.project_key, pr.project_key, '') AS project_key,
 	       COALESCE(root.project_path, '') AS project_path,
@@ -102,6 +108,7 @@ sess AS (
 	       COALESCE(st.first_ms, 0) AS first_ms, COALESCE(st.last_ms, 0) AS last_ms,
 	       COALESCE(pr.n, 0) AS prompts, COALESCE(mc.calls, 0) AS model_calls,
 	       COALESCE(tc.n, 0) AS tool_calls, COALESCE(tc.errors, 0) AS tool_errors,
+	       COALESCE(tc.pending, 0) AS tool_pending,
 	       COALESCE(mc.subagents, 0) AS subagents, COALESCE(cp.n, 0) AS compactions,
 	       COALESCE(mc.input, 0) AS input, COALESCE(mc.output, 0) AS output,
 	       COALESCE(mc.cache_read, 0) AS cache_read, COALESCE(mc.cache_create, 0) AS cache_create,
@@ -114,8 +121,8 @@ sess AS (
 	LEFT JOIN tc ON tc.session_id = ids.session_id
 	LEFT JOIN cp ON cp.session_id = ids.session_id
 	LEFT JOIN cost_state cs ON cs.session_id = ids.session_id)
-SELECT id, title, project_key, project_path, entrypoint, git_branch, first_ms, last_ms,
-       prompts, model_calls, tool_calls, tool_errors, subagents, compactions,
+SELECT id, client, root_id, title, project_key, project_path, entrypoint, git_branch, first_ms, last_ms,
+       prompts, model_calls, tool_calls, tool_errors, tool_pending, subagents, compactions,
        input, output, cache_read, cache_create, cost
 FROM sess %[4]s`
 
@@ -291,15 +298,17 @@ func sessLikePattern(search string) string {
 func sessScanRow(rows *sql.Rows) (usage.SessionRow, error) {
 	var (
 		r               usage.SessionRow
+		client          string
 		firstMS, lastMS int64
 		cost            sql.NullFloat64
 	)
-	err := rows.Scan(&r.ID, &r.Title, &r.ProjectKey, &r.ProjectPath, &r.Entrypoint, &r.GitBranch, &firstMS, &lastMS,
-		&r.Prompts, &r.ModelCalls, &r.ToolCalls, &r.ToolErrors, &r.Subagents, &r.Compactions,
+	err := rows.Scan(&r.ID, &client, &r.RootID, &r.Title, &r.ProjectKey, &r.ProjectPath, &r.Entrypoint, &r.GitBranch, &firstMS, &lastMS,
+		&r.Prompts, &r.ModelCalls, &r.ToolCalls, &r.ToolErrors, &r.ToolPending, &r.Subagents, &r.Compactions,
 		&r.Tokens.Input, &r.Tokens.Output, &r.Tokens.CacheRead, &r.Tokens.CacheCreate, &cost)
 	if err != nil {
 		return usage.SessionRow{}, err
 	}
+	r.Client = usage.EffectiveClient(usage.AgentClient(client))
 	r.StartedAt, r.LastAt = fromMS(firstMS), fromMS(lastMS)
 	if cost.Valid {
 		r.CostUSD = &cost.Float64
@@ -390,12 +399,15 @@ func (s *Store) Sessions(ctx context.Context, q usage.SessionQuery) (usage.Sessi
 	if utf8.RuneCountInString(search) > usage.MaxLabelLen {
 		return page, nil
 	}
+	if q.Client != "" && !usage.ValidClient(q.Client, false) {
+		return usage.SessionPage{}, fmt.Errorf("unknown client %q: %w", q.Client, usage.ErrBadRequest)
+	}
 	fromMS, untilMS := toMS(q.Range.From), toMS(q.Range.Until)
 	// Sort keys are aggregates, so every matching session is computed either
 	// way; ordering and paging happen here to keep one definition of the order.
 	rows, err := sessCollect(ctx, s.db, "read sessions", sessScanRow,
 		fmt.Sprintf(sessRowsTemplate, sessListCond, sessListToolCond, sessListIDs, sessListFilter),
-		fromMS, untilMS, q.Project, sessLikePattern(search))
+		fromMS, untilMS, q.Project, sessLikePattern(search), string(q.Client), q.RootID)
 	if err != nil {
 		return usage.SessionPage{}, err
 	}
@@ -447,6 +459,58 @@ func (s *Store) StreamFile(ctx context.Context, sessionID, agentID string) (path
 		return "", false, err
 	}
 	return paths[0], true, nil
+}
+
+// StreamClient returns the stored transcript path and client of one stream.
+func (s *Store) StreamClient(ctx context.Context, sessionID, agentID string) (path string, client usage.AgentClient, ok bool, err error) {
+	type meta struct {
+		path, client string
+	}
+	rows, err := sessCollect(ctx, s.db, "read stream client", func(rows *sql.Rows) (meta, error) {
+		var m meta
+		return m, rows.Scan(&m.path, &m.client)
+	}, `SELECT file_path, client FROM stream WHERE session_id = ? AND agent_id = ?`, sessionID, agentID)
+	if err != nil || len(rows) == 0 {
+		return "", "", false, err
+	}
+	return rows[0].path, usage.EffectiveClient(usage.AgentClient(rows[0].client)), true, nil
+}
+
+// ToolDeliveries returns the whole-session delivery state of every stored
+// tool_call in sessionID: DeliveryError when the result reported an error,
+// DeliveryDelivered when a result arrived cleanly, and DeliveryPending when no
+// result was ever recorded.
+func (s *Store) ToolDeliveries(ctx context.Context, sessionID string) (map[string]usage.DeliveryState, error) {
+	out := make(map[string]usage.DeliveryState)
+	if sessionID == "" {
+		return out, nil
+	}
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT c.key, r.key IS NOT NULL, COALESCE(r.is_error, 0)
+		 FROM tool_call c LEFT JOIN tool_result r ON r.session_id = c.session_id AND r.key = c.key
+		 WHERE c.session_id = ?`, sessionID)
+	if err != nil {
+		return nil, fmt.Errorf("read session tool deliveries: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var (
+			key               string
+			hasResult, isErr  bool
+		)
+		if scanErr := rows.Scan(&key, &hasResult, &isErr); scanErr != nil {
+			return nil, fmt.Errorf("read session tool deliveries: %w", scanErr)
+		}
+		switch {
+		case !hasResult:
+			out[key] = usage.DeliveryPending
+		case isErr:
+			out[key] = usage.DeliveryError
+		default:
+			out[key] = usage.DeliveryDelivered
+		}
+	}
+	return out, rows.Err()
 }
 
 // sessStream is one stored transcript stream of a session.
@@ -831,5 +895,6 @@ func (s *Store) sessDetail(ctx context.Context, sessionID string, maxTurns int) 
 		Turns:          acc.turns,
 		TurnsTruncated: acc.truncated,
 		ExtSources:     extSources,
+		Insights:       []usage.Insight{},
 	}, nil
 }

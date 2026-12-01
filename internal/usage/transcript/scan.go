@@ -163,7 +163,13 @@ func (s *scanner) finish(consumed int64) usage.Batch {
 	title, _ := usage.Mask(cutRunes(s.rawTitle, titleMaskFactor*usage.MaxLabelLen))
 	s.batch.BaseOffset = s.in.Base
 	s.batch.NextOffset = s.in.Base + consumed
+	client := s.in.Client
+	if client != "" {
+		client = usage.EffectiveClient(client)
+	}
 	s.batch.Session = usage.SessionPatch{
+		Client:        client,
+		RootID:        s.in.RootID,
 		SessionID:     s.session,
 		AgentID:       s.in.AgentID,
 		AgentType:     label(s.agentType),

@@ -4,11 +4,12 @@ import type { Status } from '../../types'
 import { errorText } from '../../../i18n'
 
 /** Card a mutation belongs to; its outcome is shown inside that card. */
-export type Scope = 'watch' | 'window' | 'projects' | 'manage'
+export type Scope = 'watch' | 'roots' | 'window' | 'projects' | 'manage'
 
 /** Ids of the mutations that are not tied to a list row. */
 export const ACTION = {
   watch: 'watch',
+  pickRoot: 'pickRoot',
   window: 'window',
   rescan: 'rescan',
   clear: 'clear',
@@ -17,6 +18,11 @@ export const ACTION = {
 const PROJECT_ACTION_PREFIX = 'project:'
 export function projectAction(key: string): string {
   return PROJECT_ACTION_PREFIX + key
+}
+
+const ROOT_ACTION_PREFIX = 'root:'
+export function rootAction(id: string): string {
+  return ROOT_ACTION_PREFIX + id
 }
 
 export interface ActionNote {

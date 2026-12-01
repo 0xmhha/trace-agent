@@ -2,7 +2,9 @@
 // All names and numbers are synthetic.
 import type { UsageApi } from './api'
 import type {
+  AgentClient,
   Bin,
+  ClientUsage,
   Coverage,
   ExtEvent,
   ExtSourceRow,
@@ -15,6 +17,7 @@ import type {
   Query,
   Range,
   SessionRow,
+  SourceRoot,
   Status,
   TimelineItem,
   TokenTotals,
@@ -65,6 +68,11 @@ let state = {
   windowDays: 30,
   extension: true,
   excluded: ['docs-site'] as string[],
+  roots: [
+    { id: 'default:claude', client: 'claude', kind: 'default', label: '~/.claude/projects', enabled: true, exists: true },
+    { id: 'default:antigravity', client: 'antigravity', kind: 'default', label: '~/.gemini/antigravity-cli/brain', enabled: true, exists: true },
+    { id: 'default:codex', client: 'codex', kind: 'default', label: '~/.codex/sessions', enabled: true, exists: true },
+  ] as SourceRoot[],
   version: 1,
 }
 
@@ -84,6 +92,7 @@ function status(): Status {
   return {
     consent: state.consent,
     root: '~/.claude/projects',
+    roots: state.roots,
     windowDays: state.windowDays,
     scanning: false,
     filesTotal: 412,
@@ -95,22 +104,27 @@ function status(): Status {
   }
 }
 
-function sessionsIn(range: Range, project?: string): SessionRow[] {
+function sessionsIn(range: Range, project?: string, client?: AgentClient, rootId?: string): SessionRow[] {
   const r = seeded(7)
   const from = Date.parse(range.from),
     until = Date.parse(range.until)
+  const clients: Exclude<AgentClient, 'auto'>[] = ['claude', 'antigravity', 'codex']
   const rows: SessionRow[] = []
   for (let i = 0; i < 64; i++) {
     const last = until - Math.floor(r() * 30 * DAY) - i * 1000
     const projectKey = projectNames[Math.floor(r() * projectNames.length)]!
     const scale = 0.4 + r() * 6
     const toolCalls = Math.round(8 + r() * 140)
+    const rowClient = clients[i % clients.length]!
+    const rowRootId = 'default:' + rowClient
     const row: SessionRow = {
       id: 'sess-' + String(i).padStart(4, '0'),
+      client: rowClient,
+      rootId: rowRootId,
       title: titlesPool[i % titlesPool.length]! + (i >= titlesPool.length ? ' ' + (i + 1) : ''),
       projectKey,
       projectPath: '~/work/' + projectKey,
-      entrypoint: r() > 0.3 ? 'cli' : 'sdk-cli',
+      entrypoint: rowClient === 'antigravity' ? 'agy-cli' : r() > 0.3 ? 'cli' : 'sdk-cli',
       gitBranch: r() > 0.5 ? 'main' : 'feature/sample-' + (i % 5),
       startedAt: iso(last - Math.floor((0.2 + r() * 3) * HOUR)),
       lastAt: iso(last),
@@ -118,13 +132,21 @@ function sessionsIn(range: Range, project?: string): SessionRow[] {
       modelCalls: Math.round(10 + r() * 160),
       toolCalls,
       toolErrors: Math.round(toolCalls * r() * 0.18),
+      toolPending: i % 9 === 0 ? 1 : 0,
       subagents: Math.floor(r() * 5),
       compactions: r() > 0.8 ? 1 + Math.floor(r() * 2) : 0,
       tokens: tokens(r, scale),
       costUsd: r() > 0.25 ? Number((scale * (0.4 + r() * 2.5)).toFixed(2)) : null,
       models: r() > 0.6 ? modelNames.slice(0, 2) : [modelNames[0]!],
     }
-    if (last >= from && last < until && (!project || project === projectKey)) rows.push(row)
+    if (
+      last >= from &&
+      last < until &&
+      (!project || project === projectKey) &&
+      (!client || client === rowClient) &&
+      (!rootId || rootId === rowRootId)
+    )
+      rows.push(row)
   }
   return rows.sort((a, b) => Date.parse(b.lastAt) - Date.parse(a.lastAt))
 }
@@ -301,13 +323,13 @@ function timelineItems(sessionId: string): TimelineItem[] {
     { id: 't1', at: at(1), kind: 'prompt', text: 'Find out why the build fails. The log is in build.log.' },
     { id: 't2', at: at(2), kind: 'thinking', model: 'model-large', tokens: { input: 0, output: 150, cacheRead: 0, cacheCreate: 0 } },
     { id: 't3', at: at(2), kind: 'assistant', model: 'model-large', tokens: call, text: 'I will check the log first.' },
-    { id: 't4', at: at(3), kind: 'tool_call', tool: { useId: 'toolu_mock_0', name: 'Bash', category: 'builtin', input: '{\n  "command": "tail -n 40 build.log",\n  "description": "Show the end of the build log"\n}', isError: false } },
+    { id: 't4', at: at(3), kind: 'tool_call', tool: { useId: 'toolu_mock_0', name: 'Bash', category: 'builtin', command: 'tail -n 40 build.log', summary: 'Show the end of the build log', delivery: 'error', input: '{\n  "command": "tail -n 40 build.log",\n  "description": "Show the end of the build log"\n}', isError: false } },
     { id: 't5', at: at(3), kind: 'hook', hook: { event: 'PreToolUse', name: 'PreToolUse:Bash', status: 'success', exitCode: 0, durationMs: 31 } },
     { id: 't6', at: at(4), kind: 'ext', ext: extEvents()[1] },
-    { id: 't7', at: at(4), kind: 'tool_result', text: 'error: cannot find module "config"\nDB_PASSWORD=[REDACTED]', masked: 1, tool: { useId: 'toolu_mock_0', name: 'Bash', category: 'builtin', isError: true, durationMs: 840 } },
+    { id: 't7', at: at(4), kind: 'tool_result', text: 'error: cannot find module "config"\nDB_PASSWORD=[REDACTED]', masked: 1, tool: { useId: 'toolu_mock_0', name: 'Bash', category: 'builtin', delivery: 'error', isError: true, durationMs: 840 } },
     { id: 't8', at: at(5), kind: 'assistant', model: 'model-large', tokens: { ...call, output: 610 }, text: 'The `config` module path changed. I will fix the import path.' },
-    { id: 't9', at: at(6), kind: 'tool_call', tool: { useId: 'toolu_mock_1', name: 'mcp__issues__search', category: 'mcp', input: '{\n  "query": "config module path"\n}', isError: false } },
-    { id: 't10', at: at(7), kind: 'tool_result', text: '2 related issues', tool: { useId: 'toolu_mock_1', name: 'mcp__issues__search', category: 'mcp', isError: false, durationMs: 1320 } },
+    { id: 't9', at: at(6), kind: 'tool_call', tool: { useId: 'toolu_mock_1', name: 'mcp__issues__search', category: 'mcp', summary: 'config module path', delivery: 'delivered', input: '{\n  "query": "config module path"\n}', isError: false } },
+    { id: 't10', at: at(7), kind: 'tool_result', text: '2 related issues', tool: { useId: 'toolu_mock_1', name: 'mcp__issues__search', category: 'mcp', delivery: 'delivered', isError: false, durationMs: 1320 } },
     { id: 't11', at: at(8), kind: 'system', label: 'Turn ended · 54.0 s', system: { kind: 'turn_end', durationMs: 54_000 } },
     { id: 't12', at: at(9), kind: 'system', label: 'Context compacted (auto)', system: { kind: 'compaction', trigger: 'auto' } },
   ].map((item) => ({ ...item, id: sessionId + ':' + item.id }) as TimelineItem)
@@ -325,10 +347,25 @@ const page = <T>(items: T[], limit = 50, cursor?: string) => {
 }
 
 function overviewOf(q: Query) {
-  const rows = sessionsIn(q.range, q.project)
+  const rows = sessionsIn(q.range, q.project, q.client, q.rootId)
   const total = rows.reduce((sum, s) => add(sum, s.tokens), zero)
   const span = Date.parse(q.range.until) - Date.parse(q.range.from)
   const costs = rows.filter((s) => s.costUsd != null)
+  const clients: ClientUsage[] = (['claude', 'antigravity', 'codex'] as const)
+    .map((c) => {
+      const own = rows.filter((s) => s.client === c)
+      return {
+        client: c,
+        sessions: own.length,
+        prompts: own.reduce((n, s) => n + s.prompts, 0),
+        modelCalls: own.reduce((n, s) => n + s.modelCalls, 0),
+        toolCalls: own.reduce((n, s) => n + s.toolCalls, 0),
+        toolErrors: own.reduce((n, s) => n + s.toolErrors, 0),
+        toolPending: own.reduce((n, s) => n + (s.toolPending ?? 0), 0),
+        tokens: own.reduce((sum, s) => add(sum, s.tokens), zero),
+      }
+    })
+    .filter((c) => c.sessions > 0)
   const models: ModelUsage[] = modelNames.map((model, i) => ({
     model,
     calls: Math.round(rows.reduce((n, s) => n + s.modelCalls, 0) / (i * 3 + 1.4)),
@@ -356,6 +393,7 @@ function overviewOf(q: Query) {
     modelCalls: rows.reduce((n, s) => n + s.modelCalls, 0),
     toolCalls: rows.reduce((n, s) => n + s.toolCalls, 0),
     toolErrors: rows.reduce((n, s) => n + s.toolErrors, 0),
+    toolPending: rows.reduce((n, s) => n + (s.toolPending ?? 0), 0),
     subagents: rows.reduce((n, s) => n + s.subagents, 0),
     compactions: rows.reduce((n, s) => n + s.compactions, 0),
     activeDays: new Set(rows.map((s) => s.lastAt.slice(0, 10))).size,
@@ -364,6 +402,7 @@ function overviewOf(q: Query) {
     costSessions: costs.length,
     cacheHitRatio: input ? total.cacheRead / input : null,
     series: series(q.range, q.binHours || (span <= 2 * DAY ? 1 : 24), rows),
+    clients,
     models,
     projects: projects.sort((a, b) => b.sessions - a.sessions),
     tools: toolRows(Math.max(0.2, rows.length / 20)),
@@ -375,7 +414,7 @@ export const mockApi: UsageApi = {
   status: () => delay(status()),
   overview: (q) => delay(overviewOf(q)),
   sessions: (q) => {
-    let rows = sessionsIn(q.range, q.project)
+    let rows = sessionsIn(q.range, q.project, q.client, q.rootId)
     const needle = q.search?.toLowerCase()
     if (needle) rows = rows.filter((s) => (s.title + s.projectPath).toLowerCase().includes(needle))
     const sum = (s: SessionRow) => s.tokens.input + s.tokens.output + s.tokens.cacheRead + s.tokens.cacheCreate
@@ -409,6 +448,7 @@ export const mockApi: UsageApi = {
       }),
       turnsTruncated: false,
       extSources: groups(['deploy-script'], 73),
+      insights: insightItems.slice(0, 1),
     })
   },
   timeline: (r) => {
@@ -443,6 +483,28 @@ export const mockApi: UsageApi = {
   },
   setExcluded: (project, excluded) => {
     state = { ...state, excluded: excluded ? [...new Set([...state.excluded, project])] : state.excluded.filter((p) => p !== project) }
+    return bump()
+  },
+  setRootEnabled: (rootId, enabled) => {
+    state = {
+      ...state,
+      roots: state.roots.map((r) => (r.id === rootId ? { ...r, enabled } : r)),
+    }
+    return bump()
+  },
+  removeCustomRoot: (rootId) => {
+    state = { ...state, roots: state.roots.filter((r) => r.id !== rootId || r.kind !== 'custom') }
+    return bump()
+  },
+  pickRoot: (client) => {
+    const id = 'custom:' + (state.roots.length + 1)
+    state = {
+      ...state,
+      roots: [
+        ...state.roots,
+        { id, client, kind: 'custom', label: '~/debug/custom-sessions', enabled: true, exists: true },
+      ],
+    }
     return bump()
   },
   setWindowDays: (days) => {

@@ -133,6 +133,7 @@ The last command opens the trace screens and the usage screens in Chrome. On the
 
 - [Extension Events API](docs/extension-api.md) ([한국어](docs/extension-api-ko.md))
 - [Usage analytics design](docs/design/usage-refactor.md) (Korean)
+- [Multi-client session tracking & LLM debugging refactoring](docs/design/multi-client-debugging-refactor.md) (Korean)
 - [Localization](docs/design/i18n.md)
 - [Support per source](projects/trace-agent/source-support.md) (Korean)
 

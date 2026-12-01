@@ -132,6 +132,13 @@ export const en = {
   severityCritical: 'Critical',
   severityWarn: 'Warning',
   severityInfo: 'Info',
+
+  clientsTitle: 'Usage and delivery by agent client',
+  clientsHint: 'Select a client to inspect its sessions and tool delivery',
+  colClient: 'Client',
+  colToolCalls: 'Tool calls',
+  colErrors: 'Failures',
+  colPending: 'No response',
 } as const satisfies Record<string, string>
 
 export const ko: Record<keyof typeof en, string> = {
@@ -264,4 +271,11 @@ export const ko: Record<keyof typeof en, string> = {
   severityCritical: '심각',
   severityWarn: '주의',
   severityInfo: '참고',
+
+  clientsTitle: '클라이언트별 사용 및 응답 전달 현황',
+  clientsHint: '클라이언트를 선택하면 해당 세션과 도구 응답 전달 상태를 살펴봅니다',
+  colClient: '클라이언트',
+  colToolCalls: '도구 호출',
+  colErrors: '실패',
+  colPending: '응답 미전달',
 }

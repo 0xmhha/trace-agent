@@ -248,9 +248,12 @@ func TestMessageTablesAreComplete(t *testing.T) {
 		"repeated-program":    repeatedProgramMessages(),
 		"program-advice":      programAdviceTable(),
 		"extension-kinds":     extensionKinds(),
-		"unused-extensions":   unusedExtMessages(),
-		"ext-error-rate":      extErrorMessages(),
-		"ext-rejected":        extRejectedMessages(),
+		"unused-extensions":     unusedExtMessages(),
+		"ext-error-rate":        extErrorMessages(),
+		"ext-rejected":          extRejectedMessages(),
+		"unanswered-tool-calls": unansweredToolsMessages(),
+		"high-error-session":    highErrorSessionMessages(),
+		"broad-prompt-churn":    broadPromptChurnMessages(),
 	}
 	textType := reflect.TypeFor[text]()
 	for name, table := range tables {

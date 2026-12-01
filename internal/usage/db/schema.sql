@@ -1,9 +1,9 @@
--- Usage store v1. Numbers and metadata only: no message text, no tool
+-- Usage store v3. Numbers and metadata only: no message text, no tool
 -- arguments, no tool output. Every row except ext_event can be rebuilt from
 -- the original transcripts, so the file may be deleted to reset the pipeline.
 -- Open applies this file and sets user_version in one transaction.
 
--- Keys: consent, window_days, ext_enabled, ext_port.
+-- Keys: consent, window_days, ext_enabled, ext_port, disabled_roots, custom_roots.
 CREATE TABLE setting (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL
@@ -22,9 +22,8 @@ CREATE TABLE project (
     excluded INTEGER NOT NULL DEFAULT 0 CHECK(excluded IN (0,1))
 ) STRICT;
 
--- Read position of one transcript file. path is relative to the watched root.
--- skipped counts lines passed over as malformed or oversized; unreadable marks
--- a file the last scan could not open or read.
+-- Read position of one transcript file. path is relative to the primary root
+-- or prefixed with "<root_id>:/" for secondary/custom roots.
 CREATE TABLE file (
     path TEXT PRIMARY KEY,
     project_key TEXT NOT NULL,
@@ -33,9 +32,12 @@ CREATE TABLE file (
     mod_ms INTEGER NOT NULL,
     skipped INTEGER NOT NULL DEFAULT 0,
     unreadable INTEGER NOT NULL DEFAULT 0 CHECK(unreadable IN (0,1)),
-    scanned_ms INTEGER NOT NULL
+    scanned_ms INTEGER NOT NULL,
+    root_id TEXT NOT NULL DEFAULT 'default:claude',
+    client TEXT NOT NULL DEFAULT 'claude'
 ) STRICT;
 CREATE INDEX file_by_project ON file(project_key);
+CREATE INDEX file_by_root ON file(root_id);
 
 -- One transcript stream: the root agent (agent_id = '') or one sub-agent.
 -- first_ms and last_ms are 0 until a timestamped line has been read.
@@ -52,10 +54,13 @@ CREATE TABLE stream (
     git_branch TEXT NOT NULL DEFAULT '',
     first_ms INTEGER NOT NULL,
     last_ms INTEGER NOT NULL,
+    root_id TEXT NOT NULL DEFAULT 'default:claude',
+    client TEXT NOT NULL DEFAULT 'claude',
     PRIMARY KEY(session_id, agent_id)
 ) STRICT;
 CREATE INDEX stream_by_project ON stream(project_key, last_ms);
 CREATE INDEX stream_by_file ON stream(file_path);
+CREATE INDEX stream_by_client ON stream(client, last_ms);
 
 CREATE TABLE model_call (
     session_id TEXT NOT NULL,
@@ -72,13 +77,16 @@ CREATE TABLE model_call (
     stop_reason TEXT NOT NULL DEFAULT '',
     skill TEXT NOT NULL DEFAULT '',
     plugin TEXT NOT NULL DEFAULT '',
+    root_id TEXT NOT NULL DEFAULT 'default:claude',
+    client TEXT NOT NULL DEFAULT 'claude',
     PRIMARY KEY(session_id, agent_id, key)
 ) STRICT;
 CREATE INDEX model_call_by_time ON model_call(at_ms);
 CREATE INDEX model_call_by_project ON model_call(project_key, at_ms);
+CREATE INDEX model_call_by_client ON model_call(client, at_ms);
 
 -- category is one of builtin, mcp, skill, agent. target holds the program
--- name of a Bash call and is empty otherwise.
+-- name of a shell command call and is empty otherwise.
 CREATE TABLE tool_call (
     session_id TEXT NOT NULL,
     key TEXT NOT NULL,
@@ -94,11 +102,14 @@ CREATE TABLE tool_call (
     subagent_type TEXT NOT NULL DEFAULT '',
     target TEXT NOT NULL DEFAULT '',
     message_key TEXT NOT NULL DEFAULT '',
+    root_id TEXT NOT NULL DEFAULT 'default:claude',
+    client TEXT NOT NULL DEFAULT 'claude',
     PRIMARY KEY(session_id, key)
 ) STRICT;
 CREATE INDEX tool_call_by_time ON tool_call(at_ms);
 CREATE INDEX tool_call_by_project ON tool_call(project_key, at_ms);
 CREATE INDEX tool_call_by_name ON tool_call(name, at_ms);
+CREATE INDEX tool_call_by_client ON tool_call(client, at_ms);
 
 -- Joined to tool_call by (session_id, key). A call without a row here is
 -- pending. duration_ms = 0 means the transcript reported none; readers then
@@ -112,6 +123,8 @@ CREATE TABLE tool_result (
     interrupted INTEGER NOT NULL DEFAULT 0 CHECK(interrupted IN (0,1)),
     duration_ms INTEGER NOT NULL DEFAULT 0,
     sandbox_violations INTEGER NOT NULL DEFAULT 0,
+    root_id TEXT NOT NULL DEFAULT 'default:claude',
+    client TEXT NOT NULL DEFAULT 'claude',
     PRIMARY KEY(session_id, key)
 ) STRICT;
 
@@ -123,10 +136,13 @@ CREATE TABLE prompt (
     at_ms INTEGER NOT NULL,
     source TEXT NOT NULL DEFAULT '',
     chars INTEGER NOT NULL DEFAULT 0,
+    root_id TEXT NOT NULL DEFAULT 'default:claude',
+    client TEXT NOT NULL DEFAULT 'claude',
     PRIMARY KEY(session_id, key)
 ) STRICT;
 CREATE INDEX prompt_by_time ON prompt(at_ms);
 CREATE INDEX prompt_by_project ON prompt(project_key, at_ms);
+CREATE INDEX prompt_by_client ON prompt(client, at_ms);
 
 CREATE TABLE hook_run (
     session_id TEXT NOT NULL,
@@ -140,6 +156,8 @@ CREATE TABLE hook_run (
     status TEXT NOT NULL CHECK(status IN ('success','error','blocked','unknown')),
     exit_code INTEGER NOT NULL DEFAULT 0,
     duration_ms INTEGER NOT NULL DEFAULT 0,
+    root_id TEXT NOT NULL DEFAULT 'default:claude',
+    client TEXT NOT NULL DEFAULT 'claude',
     PRIMARY KEY(session_id, key)
 ) STRICT;
 CREATE INDEX hook_run_by_time ON hook_run(at_ms);
@@ -151,6 +169,8 @@ CREATE TABLE turn_end (
     at_ms INTEGER NOT NULL,
     duration_ms INTEGER NOT NULL DEFAULT 0,
     messages INTEGER NOT NULL DEFAULT 0,
+    root_id TEXT NOT NULL DEFAULT 'default:claude',
+    client TEXT NOT NULL DEFAULT 'claude',
     PRIMARY KEY(session_id, key)
 ) STRICT;
 
@@ -162,6 +182,8 @@ CREATE TABLE compaction (
     at_ms INTEGER NOT NULL,
     trigger_code TEXT NOT NULL DEFAULT '',
     pre_tokens INTEGER NOT NULL DEFAULT 0,
+    root_id TEXT NOT NULL DEFAULT 'default:claude',
+    client TEXT NOT NULL DEFAULT 'claude',
     PRIMARY KEY(session_id, key)
 ) STRICT;
 CREATE INDEX compaction_by_time ON compaction(at_ms);
@@ -176,7 +198,9 @@ CREATE TABLE cost_state (
     api_duration_ms INTEGER NOT NULL DEFAULT 0,
     tool_duration_ms INTEGER NOT NULL DEFAULT 0,
     lines_added INTEGER NOT NULL DEFAULT 0,
-    lines_removed INTEGER NOT NULL DEFAULT 0
+    lines_removed INTEGER NOT NULL DEFAULT 0,
+    root_id TEXT NOT NULL DEFAULT 'default:claude',
+    client TEXT NOT NULL DEFAULT 'claude'
 ) STRICT;
 
 -- Events pushed by third-party tools. message and attribute values are masked

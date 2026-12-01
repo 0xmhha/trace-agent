@@ -17,9 +17,8 @@ import (
 	"github.com/0xmhha/trace-agent/internal/usage"
 	usagedb "github.com/0xmhha/trace-agent/internal/usage/db"
 	"github.com/0xmhha/trace-agent/internal/usage/insight"
+	"github.com/0xmhha/trace-agent/internal/usage/provider"
 	"github.com/0xmhha/trace-agent/internal/usage/service"
-	"github.com/0xmhha/trace-agent/internal/usage/timeline"
-	"github.com/0xmhha/trace-agent/internal/usage/transcript"
 	wruntime "github.com/wailsapp/wails/v2/pkg/runtime"
 )
 
@@ -44,6 +43,7 @@ const (
 type usageService interface {
 	Run(ctx context.Context) error
 	SetConsent(ctx context.Context, granted bool) error
+	AddCustomRoot(ctx context.Context, path, label string, client usage.AgentClient) (*usage.Status, error)
 	Handle(ctx context.Context, method string, params json.RawMessage) (json.RawMessage, error)
 }
 
@@ -63,6 +63,7 @@ type usageReceiver interface {
 type (
 	usageListenFunc      func(sink usage.ExtSink, port int, bearer string) (usageReceiver, error)
 	usageDialogFunc      func(ctx context.Context, options wruntime.MessageDialogOptions) (string, error)
+	usagePickDirFunc     func(ctx context.Context, options wruntime.OpenDialogOptions) (string, error)
 	usageClipboardFunc   func(ctx context.Context, text string) error
 	usageCredentialSaver func(service, credential string) error
 )
@@ -80,6 +81,7 @@ type usageDeps struct {
 	now             func() time.Time
 	location        *time.Location
 	dialog          usageDialogFunc
+	pickDirectory   usagePickDirFunc
 	clipboard       usageClipboardFunc
 	saveCredential  usageCredentialSaver
 }
@@ -116,6 +118,7 @@ func productionUsageDeps(c *collector) usageDeps {
 		now:             time.Now,
 		location:        time.Local,
 		dialog:          wruntime.MessageDialog,
+		pickDirectory:   wruntime.OpenDirectoryDialog,
 		clipboard:       wruntime.ClipboardSetText,
 		saveCredential:  saveSenderCredential,
 	}
@@ -129,7 +132,9 @@ type usageRuntime struct {
 	service        usageService
 	extension      *extensionControl
 	rootLabel      string
+	homeDir        func() (string, error)
 	dialog         usageDialogFunc
+	pickDirectory  usagePickDirFunc
 	clipboard      usageClipboardFunc
 	saveCredential usageCredentialSaver
 	// locale is the language of the usage dialogs, shared with the Bridge
@@ -153,7 +158,13 @@ type usageRuntime struct {
 // application: the returned runtime is always usable by the bridge and
 // reports its own state.
 func startUsage(ctx context.Context, dir string, deps usageDeps) *usageRuntime {
-	u := &usageRuntime{dialog: deps.dialog, clipboard: deps.clipboard, saveCredential: deps.saveCredential}
+	u := &usageRuntime{
+		homeDir:        deps.homeDir,
+		dialog:         deps.dialog,
+		pickDirectory:  deps.pickDirectory,
+		clipboard:      deps.clipboard,
+		saveCredential: deps.saveCredential,
+	}
 	u.startErr = u.start(ctx, dir, deps)
 	return u
 }
@@ -162,6 +173,11 @@ func (u *usageRuntime) start(ctx context.Context, dir string, deps usageDeps) (e
 	root, label, err := usageRoot(deps.getenv, deps.homeDir)
 	if err != nil {
 		return err
+	}
+	roots, _ := usage.DefaultClientRoots(deps.getenv, deps.homeDir)
+	if len(roots) > 0 && roots[0].Client == usage.ClientClaude {
+		roots[0].Path = root
+		roots[0].Label = label
 	}
 	startCtx, cancelStart := context.WithTimeout(ctx, usageStartTimeout)
 	defer cancelStart()
@@ -183,8 +199,9 @@ func (u *usageRuntime) start(ctx context.Context, dir string, deps usageDeps) (e
 		Store:     store,
 		Root:      root,
 		RootLabel: label,
-		Scan:      transcript.Scan,
-		Timeline:  timeline.Read,
+		Roots:     roots,
+		Scan:      provider.Scan,
+		Timeline:  provider.Timeline,
 		Evaluate:  insight.Evaluate,
 		Now:       deps.now,
 		Location:  deps.location,

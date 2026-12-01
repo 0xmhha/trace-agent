@@ -57,3 +57,20 @@ type TimelineFunc func(r io.ReadSeeker, req usage.TimelineRequest) (usage.Timeli
 
 // EvaluateFunc produces the insight report; insight.Evaluate implements it.
 type EvaluateFunc func(in usage.InsightInput, now time.Time) usage.InsightReport
+
+// RootStore is the optional persistence port for managing multiple watched
+// roots and user-selected custom session folders. *db.Store implements it.
+type RootStore interface {
+	UpsertCustomRoot(ctx context.Context, root usage.CustomRoot) error
+	RemoveCustomRoot(ctx context.Context, rootID string) error
+	SetRootEnabled(ctx context.Context, rootID string, enabled bool) error
+}
+
+// SessionEnricher supplies multi-client stream metadata, whole-session tool
+// delivery states and per-tool session attributions when supported by Store.
+// *db.Store implements it.
+type SessionEnricher interface {
+	StreamClient(ctx context.Context, sessionID, agentID string) (path string, client usage.AgentClient, ok bool, err error)
+	ToolDeliveries(ctx context.Context, sessionID string) (map[string]usage.DeliveryState, error)
+	ToolSessions(ctx context.Context, q usage.Query) (byTool map[string][]string, byProgram map[string][]string, err error)
+}

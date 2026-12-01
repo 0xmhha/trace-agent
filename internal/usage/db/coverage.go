@@ -14,6 +14,8 @@ const (
 	aggArgFrom    = "from"
 	aggArgUntil   = "until"
 	aggArgProject = "project"
+	aggArgClient  = "client"
+	aggArgRoot    = "root"
 	aggArgLimit   = "limit"
 )
 
@@ -22,11 +24,13 @@ const (
 const aggMaxRows = usage.MaxPageSize
 
 // aggScope is a validated aggregate query: the half-open range in stored
-// milliseconds and the optional project filter.
+// milliseconds and the optional project/client/root filters.
 type aggScope struct {
 	fromMS  int64
 	untilMS int64
 	project string
+	client  string
+	rootID  string
 }
 
 // aggNewScope validates q. A range that does not start before it ends is
@@ -35,15 +39,29 @@ func aggNewScope(q usage.Query) (aggScope, error) {
 	if !q.Range.From.Before(q.Range.Until) {
 		return aggScope{}, fmt.Errorf("range must start before it ends: %w", usage.ErrBadRequest)
 	}
-	return aggScope{fromMS: toMS(q.Range.From), untilMS: toMS(q.Range.Until), project: q.Project}, nil
+	if q.Client != "" && !usage.ValidClient(q.Client, false) {
+		return aggScope{}, fmt.Errorf("unknown client %q: %w", q.Client, usage.ErrBadRequest)
+	}
+	return aggScope{
+		fromMS:  toMS(q.Range.From),
+		untilMS: toMS(q.Range.Until),
+		project: q.Project,
+		client:  string(q.Client),
+		rootID:  q.RootID,
+	}, nil
 }
 
 // args returns the scope parameters followed by extra. Every query receives
-// the same three scope arguments, so a condition can never be bound in the
-// wrong order.
+// the same scope arguments, so a condition can never be bound in the wrong order.
 func (sc aggScope) args(extra ...sql.NamedArg) []any {
-	args := make([]any, 0, 3+len(extra))
-	args = append(args, sql.Named(aggArgFrom, sc.fromMS), sql.Named(aggArgUntil, sc.untilMS), sql.Named(aggArgProject, sc.project))
+	args := make([]any, 0, 5+len(extra))
+	args = append(args,
+		sql.Named(aggArgFrom, sc.fromMS),
+		sql.Named(aggArgUntil, sc.untilMS),
+		sql.Named(aggArgProject, sc.project),
+		sql.Named(aggArgClient, sc.client),
+		sql.Named(aggArgRoot, sc.rootID),
+	)
 	for _, arg := range extra {
 		args = append(args, arg)
 	}
@@ -56,10 +74,22 @@ func aggInProject(alias string) string {
 	return "(:" + aggArgProject + " = '' OR " + alias + ".project_key = :" + aggArgProject + ")"
 }
 
+// aggInSource filters a data/file table by project, client and root_id.
+func aggInSource(alias string) string {
+	return aggInProject(alias) +
+		" AND (:" + aggArgClient + " = '' OR " + alias + ".client = :" + aggArgClient + ")" +
+		" AND (:" + aggArgRoot + " = '' OR " + alias + ".root_id = :" + aggArgRoot + ")"
+}
+
+// aggInBinScope keeps rows inside a series bucket for the scope's project/client/root.
+func aggInBinScope(alias string) string {
+	return aggInSource(alias)
+}
+
 // aggInRange is the SQL condition that keeps the rows of the table aliased as
-// alias that fall in the scope: at_ms in [from, until) and the project.
+// alias that fall in the scope: at_ms in [from, until) and project/client/root.
 func aggInRange(alias string) string {
-	return alias + ".at_ms >= :" + aggArgFrom + " AND " + alias + ".at_ms < :" + aggArgUntil + " AND " + aggInProject(alias)
+	return alias + ".at_ms >= :" + aggArgFrom + " AND " + alias + ".at_ms < :" + aggArgUntil + " AND " + aggInSource(alias)
 }
 
 // aggActiveSessions selects the IDs of the sessions in range as defined in
@@ -108,6 +138,9 @@ func (s *Store) Coverage(ctx context.Context, q usage.Query) (usage.Coverage, er
 			return usage.Coverage{}, err
 		}
 	}
+	if wholeWindow && q.Client != "" && !usage.ValidClient(q.Client, false) {
+		return usage.Coverage{}, fmt.Errorf("unknown client %q: %w", q.Client, usage.ErrBadRequest)
+	}
 	window, err := s.windowFrom(ctx)
 	if err != nil {
 		return usage.Coverage{}, fmt.Errorf("query usage coverage: %w", err)
@@ -116,8 +149,10 @@ func (s *Store) Coverage(ctx context.Context, q usage.Query) (usage.Coverage, er
 	var lastScanMS int64
 	err = s.db.QueryRowContext(ctx,
 		`SELECT COUNT(*), COALESCE(SUM(f.unreadable), 0), COALESCE(SUM(f.skipped), 0), COALESCE(MAX(f.scanned_ms), 0)
-		 FROM file f WHERE `+aggInProject("f"),
-		sql.Named(aggArgProject, q.Project)).Scan(&out.FilesTracked, &out.FilesUnreadable, &out.LinesSkipped, &lastScanMS)
+		 FROM file f WHERE `+aggInSource("f"),
+		sql.Named(aggArgProject, q.Project),
+		sql.Named(aggArgClient, string(q.Client)),
+		sql.Named(aggArgRoot, q.RootID)).Scan(&out.FilesTracked, &out.FilesUnreadable, &out.LinesSkipped, &lastScanMS)
 	if err != nil {
 		return usage.Coverage{}, fmt.Errorf("query usage coverage: %w", err)
 	}

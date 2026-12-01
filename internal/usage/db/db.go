@@ -27,7 +27,7 @@ import (
 var schema string
 
 const (
-	schemaVersion = 2
+	schemaVersion = 3
 	maxOpenConns  = 4
 	fileMode      = 0o600
 	driverName    = "sqlite3"
@@ -45,12 +45,14 @@ const (
 // missing key means the default: no consent, usage.DefaultWindowDays, the
 // endpoint disabled, port 0.
 const (
-	settingConsent    = "consent"
-	settingWindowDays = "window_days"
-	settingExtEnabled = "ext_enabled"
-	settingExtPort    = "ext_port"
-	settingOn         = "1"
-	settingOff        = "0"
+	settingConsent       = "consent"
+	settingWindowDays    = "window_days"
+	settingExtEnabled    = "ext_enabled"
+	settingExtPort       = "ext_port"
+	settingDisabledRoots = "disabled_roots"
+	settingCustomRoots   = "custom_roots"
+	settingOn            = "1"
+	settingOff           = "0"
 )
 
 // toolDurationSQL is the duration in milliseconds of a closed tool call, for
@@ -174,14 +176,15 @@ const schemaVersionExcludedSessions = 2
 // migrateExcludedSessions upgrades a version 1 file. Streams of projects that
 // were excluded before the table existed are already deleted, so the table
 // starts empty for them.
-const migrateExcludedSessions = `CREATE TABLE excluded_session (
+const migrateExcludedSessions = `CREATE TABLE IF NOT EXISTS excluded_session (
     session_id TEXT PRIMARY KEY,
     project_key TEXT NOT NULL
 ) STRICT;
-CREATE INDEX excluded_session_by_project ON excluded_session(project_key);`
+CREATE INDEX IF NOT EXISTS excluded_session_by_project ON excluded_session(project_key);`
 
-// migrate applies one upgrade step and the new version in one transaction.
-func (s *Store) migrate(ctx context.Context, statements string) (err error) {
+// migrateV3 upgrades a v1 or v2 file to v3 by adding root_id and client
+// columns to any data table that does not yet carry them, in one transaction.
+func (s *Store) migrateToCurrent(ctx context.Context, fromVersion int) (err error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("migrate usage schema: %w", err)
@@ -191,8 +194,37 @@ func (s *Store) migrate(ctx context.Context, statements string) (err error) {
 			_ = tx.Rollback()
 		}
 	}()
-	if _, err = tx.ExecContext(ctx, statements); err != nil {
-		return fmt.Errorf("migrate usage schema: %w", err)
+	if fromVersion < schemaVersionExcludedSessions {
+		if _, err = tx.ExecContext(ctx, migrateExcludedSessions); err != nil {
+			return fmt.Errorf("migrate usage schema: %w", err)
+		}
+	}
+	for _, tbl := range ingestTables() {
+		for _, col := range []struct{ name, def string }{
+			{"root_id", "TEXT NOT NULL DEFAULT 'default:claude'"},
+			{"client", "TEXT NOT NULL DEFAULT 'claude'"},
+		} {
+			var exists int
+			if err = tx.QueryRowContext(ctx, "SELECT count(*) FROM pragma_table_info('"+tbl.name+"') WHERE name = ?", col.name).Scan(&exists); err != nil {
+				return fmt.Errorf("migrate usage schema: %w", err)
+			}
+			if exists == 0 {
+				if _, err = tx.ExecContext(ctx, "ALTER TABLE "+tbl.name+" ADD COLUMN "+col.name+" "+col.def); err != nil {
+					return fmt.Errorf("migrate usage schema (%s.%s): %w", tbl.name, col.name, err)
+				}
+			}
+		}
+	}
+	for _, idxSQL := range []string{
+		`CREATE INDEX IF NOT EXISTS file_by_root ON file(root_id)`,
+		`CREATE INDEX IF NOT EXISTS stream_by_client ON stream(client, last_ms)`,
+		`CREATE INDEX IF NOT EXISTS model_call_by_client ON model_call(client, at_ms)`,
+		`CREATE INDEX IF NOT EXISTS tool_call_by_client ON tool_call(client, at_ms)`,
+		`CREATE INDEX IF NOT EXISTS prompt_by_client ON prompt(client, at_ms)`,
+	} {
+		if _, err = tx.ExecContext(ctx, idxSQL); err != nil {
+			return fmt.Errorf("migrate usage schema index: %w", err)
+		}
 	}
 	if _, err = tx.ExecContext(ctx, fmt.Sprintf("PRAGMA user_version = %d", schemaVersion)); err != nil {
 		return fmt.Errorf("migrate usage schema: %w", err)
@@ -214,8 +246,8 @@ func (s *Store) init(ctx context.Context) (err error) {
 	if version == schemaVersion {
 		return nil
 	}
-	if version == schemaVersionExcludedSessions-1 {
-		return s.migrate(ctx, migrateExcludedSessions)
+	if version >= 1 && version < schemaVersion {
+		return s.migrateToCurrent(ctx, version)
 	}
 	if version != 0 {
 		return fmt.Errorf("unsupported usage schema version %d", version)

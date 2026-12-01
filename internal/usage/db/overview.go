@@ -58,7 +58,7 @@ const aggBinsCTE = `WITH bins(i, lo, hi) AS (
 // aggInBin is the join condition that puts the rows of the table aliased as
 // alias into bucket b. The buckets are already clipped to the query range.
 func aggInBin(alias string) string {
-	return alias + ".at_ms >= b.lo AND " + alias + ".at_ms < b.hi AND " + aggInProject(alias)
+	return alias + ".at_ms >= b.lo AND " + alias + ".at_ms < b.hi AND " + aggInBinScope(alias)
 }
 
 // Overview aggregates the dashboard numbers of the query range. loc decides
@@ -94,6 +94,7 @@ func (s *Store) Overview(ctx context.Context, q usage.Query, loc *time.Location)
 		func() error { return s.aggSeries(ctx, sc, starts, &out) },
 		func() error { return s.aggActiveDays(ctx, sc, loc, &out) },
 		func() error { return s.aggHeatmap(ctx, sc, loc, &out) },
+		func() error { return s.aggClients(ctx, sc, &out) },
 		func() error { return s.aggModels(ctx, sc, &out) },
 		func() error { return s.aggTopLists(ctx, sc, &out) },
 	}
@@ -215,9 +216,55 @@ func (s *Store) aggTotals(ctx context.Context, sc aggScope, out *usage.Overview)
 		ratio := float64(tokens.CacheRead) / float64(prompted)
 		out.CacheHitRatio = &ratio
 	}
-	tools := `SELECT COUNT(*), COALESCE(SUM(r.is_error), 0)
+	tools := `SELECT COUNT(*), COALESCE(SUM(r.is_error), 0), COALESCE(SUM(r.key IS NULL), 0)
 		FROM tool_call c LEFT JOIN tool_result r ON ` + aggResultJoin + ` WHERE ` + aggInRange("c")
-	return s.db.QueryRowContext(ctx, tools, sc.args()...).Scan(&out.ToolCalls, &out.ToolErrors)
+	return s.db.QueryRowContext(ctx, tools, sc.args()...).Scan(&out.ToolCalls, &out.ToolErrors, &out.ToolPending)
+}
+
+// aggClients fills per-client usage breakdowns across Claude, Antigravity CLI and Codex.
+func (s *Store) aggClients(ctx context.Context, sc aggScope, out *usage.Overview) error {
+	query := `WITH mc AS (
+		SELECT m.client AS k, COUNT(*) AS calls,
+		       SUM(m.input) AS input, SUM(m.output) AS output,
+		       SUM(m.cache_read) AS cache_read, SUM(m.cache_create) AS cache_create
+		FROM model_call m WHERE ` + aggInRange("m") + ` GROUP BY m.client
+	), pr AS (
+		SELECT p.client AS k, COUNT(*) AS n
+		FROM prompt p WHERE ` + aggInRange("p") + ` GROUP BY p.client
+	), tc AS (
+		SELECT c.client AS k, COUNT(*) AS n,
+		       COALESCE(SUM(r.is_error), 0) AS errors,
+		       COALESCE(SUM(r.key IS NULL), 0) AS pending
+		FROM tool_call c LEFT JOIN tool_result r ON ` + aggResultJoin + `
+		WHERE ` + aggInRange("c") + ` GROUP BY c.client
+	), active AS (
+		SELECT k, COUNT(*) AS n FROM (
+			SELECT m.client AS k, m.session_id FROM model_call m WHERE ` + aggInRange("m") + `
+			UNION
+			SELECT p.client, p.session_id FROM prompt p WHERE ` + aggInRange("p") + `
+		) GROUP BY k
+	)
+	SELECT active.k, active.n, COALESCE(pr.n, 0), COALESCE(mc.calls, 0),
+	       COALESCE(tc.n, 0), COALESCE(tc.errors, 0), COALESCE(tc.pending, 0),
+	       COALESCE(mc.input, 0), COALESCE(mc.output, 0), COALESCE(mc.cache_read, 0), COALESCE(mc.cache_create, 0)
+	FROM active
+	LEFT JOIN pr ON pr.k = active.k
+	LEFT JOIN mc ON mc.k = active.k
+	LEFT JOIN tc ON tc.k = active.k
+	ORDER BY active.n DESC, COALESCE(mc.input, 0) + COALESCE(mc.output, 0) + COALESCE(mc.cache_read, 0) + COALESCE(mc.cache_create, 0) DESC, active.k ASC`
+	out.Clients = []usage.ClientUsage{}
+	return s.aggQuery(ctx, query, sc.args(), func(rows *sql.Rows) error {
+		var row usage.ClientUsage
+		var client string
+		if err := rows.Scan(&client, &row.Sessions, &row.Prompts, &row.ModelCalls,
+			&row.ToolCalls, &row.ToolErrors, &row.ToolPending,
+			&row.Tokens.Input, &row.Tokens.Output, &row.Tokens.CacheRead, &row.Tokens.CacheCreate); err != nil {
+			return err
+		}
+		row.Client = usage.AgentClient(client)
+		out.Clients = append(out.Clients, row)
+		return nil
+	})
 }
 
 // aggCost sums the client-reported cost of the sessions in range. The cost

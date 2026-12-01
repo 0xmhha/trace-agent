@@ -1,4 +1,5 @@
 import { t } from '../../../i18n'
+import { clientLabel } from '../../clients'
 import type { SessionDetail } from '../../types'
 import { Pill, Stat, fmtCompact, fmtCost, fmtDateTime, fmtMs, fmtPct, ratio, sumTokens } from '../../ui'
 import { countVars, elapsedMs, fmtItems, fmtTimes, tokenParts } from './format'
@@ -34,6 +35,7 @@ export function Header({ detail, onBack }: { detail: SessionDetail; onBack: () =
         <BackButton onBack={onBack} />
         <h2 className="u-sd-title">{session.title || t('session.untitled')}</h2>
         <ul className="u-sd-meta">
+          {session.client && <Meta label={t('session.metaClient')} value={clientLabel(session.client)} />}
           <Meta label={t('session.metaProject')} value={session.projectPath || session.projectKey} />
           <Meta label={t('session.metaBranch')} value={session.gitBranch} />
           <Meta label={t('session.metaEntrypoint')} value={session.entrypoint} />
@@ -76,7 +78,18 @@ export function Header({ detail, onBack }: { detail: SessionDetail; onBack: () =
           tone={session.costUsd == null ? 'muted' : 'plain'}
           hint={session.costUsd == null ? t('session.costUnrecorded') : t('session.costRecorded')}
         />
-        <Stat label={t('session.statToolCalls')} value={fmtTimes(session.toolCalls)} />
+        <Stat
+          label={t('session.statToolCalls')}
+          value={fmtTimes(session.toolCalls)}
+          tone={(session.toolPending ?? 0) > 0 ? 'warn' : 'plain'}
+          hint={
+            (session.toolPending ?? 0) > 0
+              ? t('session.statToolPendingHint', countVars(session.toolPending ?? 0))
+              : session.toolCalls > 0
+                ? t('session.statToolAllDelivered')
+                : undefined
+          }
+        />
         <Stat
           label={t('session.statToolFailures')}
           value={fmtTimes(session.toolErrors)}

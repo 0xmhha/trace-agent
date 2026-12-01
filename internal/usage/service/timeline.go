@@ -44,18 +44,22 @@ func (s *Service) handleTimeline(ctx context.Context, params json.RawMessage) (a
 	if err = s.requireConsent(ctx); err != nil {
 		return nil, err
 	}
-	rel, stored, err := s.cfg.Store.StreamFile(ctx, request.SessionID, request.AgentID)
+	rel, streamClient, stored, err := s.locateStream(ctx, request.SessionID, request.AgentID)
 	if err != nil {
 		return nil, fmt.Errorf("locate transcript: %w", err)
 	}
 	if !stored {
 		return nil, fmt.Errorf("timeline stream: %w", usage.ErrNotFound)
 	}
+	if request.Client == "" && streamClient != "" {
+		request.Client = streamClient
+	}
 	page, err := s.readTimeline(ctx, rel, request)
 	if err != nil {
 		return nil, err
 	}
 	if len(page.Items) > 0 {
+		s.enrichToolDeliveries(ctx, request.SessionID, page.Items)
 		events, eventsErr := s.sessionExtEvents(ctx, request.SessionID)
 		if eventsErr != nil {
 			return nil, eventsErr
@@ -63,6 +67,34 @@ func (s *Service) handleTimeline(ctx context.Context, params json.RawMessage) (a
 		page.Items = mergeExt(page.Items, events)
 	}
 	return &page, nil
+}
+
+func (s *Service) locateStream(ctx context.Context, sessionID, agentID string) (path string, client usage.AgentClient, ok bool, err error) {
+	if enricher, has := s.cfg.Store.(SessionEnricher); has {
+		return enricher.StreamClient(ctx, sessionID, agentID)
+	}
+	p, ok, err := s.cfg.Store.StreamFile(ctx, sessionID, agentID)
+	return p, "", ok, err
+}
+
+func (s *Service) enrichToolDeliveries(ctx context.Context, sessionID string, items []usage.TimelineItem) {
+	enricher, ok := s.cfg.Store.(SessionEnricher)
+	if !ok {
+		return
+	}
+	deliveries, err := enricher.ToolDeliveries(ctx, sessionID)
+	if err != nil || len(deliveries) == 0 {
+		return
+	}
+	for i := range items {
+		it := &items[i]
+		if it.Kind != usage.ItemToolCall || it.Tool == nil || it.Tool.Delivery != "" || it.Tool.UseID == "" {
+			continue
+		}
+		if d, found := deliveries[it.Tool.UseID]; found {
+			it.Tool.Delivery = d
+		}
+	}
 }
 
 // readTimeline reads one page from the original transcript. A transcript
@@ -76,7 +108,7 @@ func (s *Service) readTimeline(ctx context.Context, rel string, request usage.Ti
 	}
 	defer func() { <-s.timelineGate }()
 
-	f, source := s.openTranscript(rel)
+	f, source := s.openTranscript(ctx, rel)
 	if f == nil {
 		return usage.TimelinePage{Source: source}, nil
 	}
@@ -100,23 +132,27 @@ func (s *Service) readTimeline(ctx context.Context, rel string, request usage.Ti
 
 // probeTranscript reports whether the original transcript can still be
 // opened, without reading it.
-func (s *Service) probeTranscript(rel string) usage.SourceState {
-	f, source := s.openTranscript(rel)
+func (s *Service) probeTranscript(ctx context.Context, rel string) usage.SourceState {
+	f, source := s.openTranscript(ctx, rel)
 	if f != nil {
 		_ = f.Close()
 	}
 	return source
 }
 
-// openTranscript opens a stored transcript path through an os.Root of the
-// transcript root, so the path cannot leave it. Only a regular .jsonl file
-// is opened. The file is nil unless the state is usage.SourceAvailable.
-func (s *Service) openTranscript(rel string) (*os.File, usage.SourceState) {
+// openTranscript opens a stored transcript path through an os.Root of its
+// owning root directory, so the path cannot leave it. Only a regular .jsonl
+// file is opened. The file is nil unless the state is usage.SourceAvailable.
+func (s *Service) openTranscript(ctx context.Context, storedPath string) (*os.File, usage.SourceState) {
+	rootDir, rel, ok := s.resolveRootAndRel(ctx, storedPath)
+	if !ok {
+		return nil, usage.SourceMissing
+	}
 	name := filepath.FromSlash(rel)
 	if !strings.HasSuffix(rel, transcriptExt) || !filepath.IsLocal(name) {
 		return nil, usage.SourceUnreadable
 	}
-	root, err := os.OpenRoot(s.cfg.Root)
+	root, err := os.OpenRoot(rootDir)
 	if err != nil {
 		return nil, sourceState(err)
 	}
@@ -134,6 +170,33 @@ func (s *Service) openTranscript(rel string) (*os.File, usage.SourceState) {
 		return nil, sourceState(err)
 	}
 	return f, usage.SourceAvailable
+}
+
+func (s *Service) resolveRootAndRel(ctx context.Context, storedPath string) (rootDir, relSlash string, ok bool) {
+	primaryID := s.primaryRootID()
+	rootID, rel := usage.SplitStoredPath(storedPath, primaryID)
+	if rootID == primaryID && len(s.cfg.Roots) == 0 {
+		return s.cfg.Root, rel, true
+	}
+	settings, err := s.cfg.Store.Settings(ctx)
+	if err != nil {
+		if rootID == primaryID {
+			return s.cfg.Root, rel, true
+		}
+		return "", "", false
+	}
+	for _, r := range s.activeRoots(settings) {
+		if r.ID == rootID {
+			if !r.Enabled {
+				return "", "", false
+			}
+			return r.Path, rel, true
+		}
+	}
+	if rootID == primaryID {
+		return s.cfg.Root, rel, true
+	}
+	return "", "", false
 }
 
 // sourceState tells "no such file" from "there, but not readable".

@@ -19,8 +19,8 @@ import { t } from '../../i18n'
 /** The insights view: what the local rules found and what they recommend. */
 export function Insights({ api, route, navigate, range, refresh }: ViewProps) {
   const report = useLoad(
-    () => api.insights({ range, project: route.project }),
-    [api, range, route.project, refresh],
+    () => api.insights({ range, project: route.project, client: route.client, rootId: route.rootId }),
+    [api, range, route.project, route.client, route.rootId, refresh],
   )
   const data = report.data
   // The filters live in the route so reload and back restore them.

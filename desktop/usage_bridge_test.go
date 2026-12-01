@@ -142,6 +142,14 @@ func TestUsageConfirmationRouting(t *testing.T) {
 
 		{"clearing data, accepted", usage.MethodClearData, "{}", true, "cannot be restored", &usageCall{usage.MethodClearData, "{}"}, false},
 		{"clearing data, declined", usage.MethodClearData, "{}", false, "cannot be restored", nil, true},
+
+		{"enabling a session folder, accepted", usage.MethodSetRootEnabled, `{"rootId":"default:codex","enabled":true}`, true, "default:codex",
+			&usageCall{usage.MethodSetRootEnabled, `{"rootId":"default:codex","enabled":true}`}, false},
+		{"enabling a session folder, declined", usage.MethodSetRootEnabled, `{"rootId":"default:codex","enabled":true}`, false, "default:codex", nil, true},
+		{"disabling a session folder is not confirmed", usage.MethodSetRootEnabled, `{"rootId":"default:codex","enabled":false}`, false, "",
+			&usageCall{usage.MethodSetRootEnabled, `{"rootId":"default:codex","enabled":false}`}, false},
+		{"removing a custom folder is not confirmed", usage.MethodRemoveRoot, `{"rootId":"custom:abc"}`, false, "",
+			&usageCall{usage.MethodRemoveRoot, `{"rootId":"custom:abc"}`}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h := newBridgeHarness(t)
@@ -405,5 +413,41 @@ func TestIncludePromptKeepsQuestionVisible(t *testing.T) {
 	message := h.dialog.shown[0].Message
 	if strings.Count(message, "\n") != 2 || utf8.RuneCountInString(message) > 2*usagePromptLabelRunes {
 		t.Fatalf("project name reshaped the dialog: %q", message)
+	}
+}
+
+func TestPickUsageRoot(t *testing.T) {
+	customDir := t.TempDir()
+	h := newBridgeHarness(t)
+	h.bridge.usage.homeDir = func() (string, error) { return customDir, nil }
+
+	// 1. User cancels the directory picker -> empty string, no error.
+	h.bridge.usage.pickDirectory = func(context.Context, wruntime.OpenDialogOptions) (string, error) {
+		return "", nil
+	}
+	got, err := h.bridge.PickUsageRoot("auto")
+	if err != nil || got != "" {
+		t.Fatalf("cancelled pick = %q, %v; want empty, nil", got, err)
+	}
+
+	// 2. User picks a valid directory -> registered with home-relative label.
+	h.bridge.usage.pickDirectory = func(context.Context, wruntime.OpenDialogOptions) (string, error) {
+		return customDir, nil
+	}
+	got, err = h.bridge.PickUsageRoot("antigravity")
+	if err != nil {
+		t.Fatalf("PickUsageRoot error = %v", err)
+	}
+	var st usage.Status
+	if err := json.Unmarshal([]byte(got), &st); err != nil {
+		t.Fatalf("unmarshal status: %v", err)
+	}
+	if len(st.Roots) != 1 || st.Roots[0].Client != usage.ClientAntigravity || st.Roots[0].Kind != usage.RootCustom {
+		t.Fatalf("Status.Roots after pick = %+v", st.Roots)
+	}
+
+	// 3. Unknown client rejected before opening picker.
+	if _, err := h.bridge.PickUsageRoot("invalid-client"); !errors.Is(err, errUsageRequest) {
+		t.Fatalf("invalid client error = %v, want %v", err, errUsageRequest)
 	}
 }

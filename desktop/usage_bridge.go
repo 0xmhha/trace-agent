@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"time"
 	"unicode"
@@ -78,6 +79,16 @@ func includePrompt(text dialogText, project string) usagePrompt {
 	}
 }
 
+func rootPrompt(text dialogText, label string) usagePrompt {
+	return usagePrompt{
+		kind:    wruntime.QuestionDialog,
+		title:   text.get(dlgRootTitle),
+		message: text.format(dlgRootMessage, promptLabel(label)),
+		accept:  text.get(dlgRootAccept),
+		cancel:  text.get(dlgCancel),
+	}
+}
+
 func clearPrompt(text dialogText) usagePrompt {
 	return usagePrompt{
 		kind:    wruntime.WarningDialog,
@@ -129,6 +140,13 @@ func (b *Bridge) DisableUsageWatch() error {
 // execution time; the credential never reaches the WebView or the clipboard.
 func (b *Bridge) CopyExtensionSettings() error {
 	return b.usage.copyExtensionSettings(b.ctx)
+}
+
+// PickUsageRoot opens a native OS directory picker so the user can choose a
+// custom session folder for analysis and debugging. It returns the updated
+// Status JSON, or an empty string when the user cancels the dialog.
+func (b *Bridge) PickUsageRoot(client string) (string, error) {
+	return b.usage.pickCustomRoot(b.ctx, client)
 }
 
 // available returns the service, or the error every usage bridge method
@@ -215,6 +233,33 @@ func gateUsageRequest(text dialogText, method string, params json.RawMessage, cu
 				return nil, nil, errUsageRequest
 			}
 			p := includePrompt(text, req.Project)
+			prompt = &p
+		}
+		request = req
+	case usage.MethodSetRootEnabled:
+		var req struct {
+			RootID  string `json:"rootId"`
+			Enabled bool   `json:"enabled"`
+		}
+		if err := decodeUsageParams(params, &req); err != nil {
+			return nil, nil, err
+		}
+		if promptLabel(req.RootID) == "" {
+			return nil, nil, errUsageRequest
+		}
+		if req.Enabled {
+			status, err := current()
+			if err != nil {
+				return nil, nil, err
+			}
+			label := req.RootID
+			for _, r := range status.Roots {
+				if r.ID == req.RootID && r.Label != "" {
+					label = r.Label
+					break
+				}
+			}
+			p := rootPrompt(text, label)
 			prompt = &p
 		}
 		request = req
@@ -312,6 +357,55 @@ func (u *usageRuntime) disableWatch(ctx context.Context) error {
 		return err
 	}
 	return setUsageConsent(ctx, svc, false)
+}
+
+func (u *usageRuntime) pickCustomRoot(ctx context.Context, client string) (string, error) {
+	svc, err := u.available()
+	if err != nil {
+		return "", err
+	}
+	ac := usage.ClientAuto
+	if client != "" {
+		ac = usage.AgentClient(client)
+	}
+	if !usage.ValidClient(ac, true) {
+		return "", errUsageRequest
+	}
+	if u.pickDirectory == nil {
+		return "", errSourcePickerFailed
+	}
+	chosen, err := u.pickDirectory(ctx, wruntime.OpenDialogOptions{
+		Title:           textFor(u.locale.get()).get(dlgPickDirectory),
+		ShowHiddenFiles: true,
+	})
+	if err != nil {
+		return "", errSourcePickerFailed
+	}
+	if chosen == "" {
+		return "", nil
+	}
+	resolved, err := filepath.EvalSymlinks(chosen)
+	if err != nil || !filepath.IsAbs(resolved) {
+		return "", errSourcePathInvalid
+	}
+	label := resolved
+	if u.homeDir != nil {
+		if home, herr := u.homeDir(); herr == nil && filepath.IsAbs(home) {
+			label = homeRelative(resolved, filepath.Clean(home))
+		}
+	}
+	callCtx, cancel := context.WithTimeout(ctx, usageCallTimeout)
+	defer cancel()
+	status, err := svc.AddCustomRoot(callCtx, resolved, label, ac)
+	if err != nil {
+		return "", usageBridgeError(err)
+	}
+	usage.NonNil(status)
+	encoded, err := json.Marshal(status)
+	if err != nil {
+		return "", errUsageFailed
+	}
+	return string(encoded), nil
 }
 
 func setUsageConsent(ctx context.Context, svc usageService, granted bool) error {

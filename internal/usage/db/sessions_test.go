@@ -203,26 +203,29 @@ func sessTestSeed(t *testing.T, s *Store) {
 func sessTestRows() map[string]usage.SessionRow {
 	return map[string]usage.SessionRow{
 		sessTestAlpha: {
-			ID: sessTestAlpha, Title: "Fix Build_100%", ProjectKey: sessTestProjA, ProjectPath: "/work/alpha",
+			ID: sessTestAlpha, Client: usage.ClientClaude, RootID: "default:claude",
+			Title: "Fix Build_100%", ProjectKey: sessTestProjA, ProjectPath: "/work/alpha",
 			Entrypoint: "cli", GitBranch: "main", StartedAt: sessTestAt(-time.Hour), LastAt: sessTestUntil,
-			Prompts: 1, ModelCalls: 4, ToolCalls: 5, ToolErrors: 2, Subagents: 1, Compactions: 1,
+			Prompts: 1, ModelCalls: 4, ToolCalls: 5, ToolErrors: 2, ToolPending: 1, Subagents: 1, Compactions: 1,
 			Tokens:  usage.TokenTotals{Input: 116, Output: 227, CacheRead: 308, CacheCreate: 49},
 			CostUSD: sessTestPtr(1.25), Models: []string{sessTestLarge, sessTestSmall},
 		},
 		sessTestBeta: {
-			ID: sessTestBeta, Title: "Refactor parser", ProjectKey: sessTestProjB, ProjectPath: "/work/beta",
+			ID: sessTestBeta, Client: usage.ClientClaude, RootID: "default:claude",
+			Title: "Refactor parser", ProjectKey: sessTestProjB, ProjectPath: "/work/beta",
 			Entrypoint: "sdk-ts", GitBranch: "feature/x", StartedAt: sessTestAt(2 * time.Hour), LastAt: sessTestAt(3 * time.Hour),
 			Prompts: 2, ModelCalls: 1, ToolCalls: 2, ToolErrors: 1,
 			Tokens:  usage.TokenTotals{Input: 1000, Output: 2000, CacheRead: 3000, CacheCreate: 4000},
 			CostUSD: sessTestPtr(3.5), Models: []string{sessTestLarge},
 		},
 		sessTestDelta: {
-			ID: sessTestDelta, Title: "Notes", ProjectKey: sessTestProjA, ProjectPath: "/work/alpha",
+			ID: sessTestDelta, Client: usage.ClientClaude, RootID: "default:claude",
+			Title: "Notes", ProjectKey: sessTestProjA, ProjectPath: "/work/alpha",
 			Entrypoint: "cli", StartedAt: sessTestAt(4 * time.Hour), LastAt: sessTestAt(4 * time.Hour),
 			Prompts: 1, Models: []string{},
 		},
 		sessTestOrphan: {
-			ID: sessTestOrphan, ProjectKey: sessTestProjB,
+			ID: sessTestOrphan, Client: usage.ClientClaude, RootID: "default:claude", ProjectKey: sessTestProjB,
 			StartedAt: sessTestAt(30 * time.Minute), LastAt: sessTestAt(31 * time.Minute),
 			ModelCalls: 1, Subagents: 1,
 			Tokens: usage.TokenTotals{Input: 7, Output: 8, CacheRead: 9, CacheCreate: 10},
@@ -309,14 +312,15 @@ func TestSessionsRangeBounds(t *testing.T) {
 	s := openTest(t)
 	sessTestSeed(t, s)
 	alpha, old := sessTestRows()[sessTestAlpha], usage.SessionRow{
-		ID: sessTestOld, Title: "Old work", ProjectKey: sessTestProjA, ProjectPath: "/work/alpha", Entrypoint: "cli",
+		ID: sessTestOld, Client: usage.ClientClaude, RootID: "default:claude",
+		Title: "Old work", ProjectKey: sessTestProjA, ProjectPath: "/work/alpha", Entrypoint: "cli",
 		StartedAt: sessTestAt(-90 * time.Minute), LastAt: sessTestAt(-80 * time.Minute),
 		Prompts: 1, ModelCalls: 1, Tokens: usage.TokenTotals{Input: 1, Output: 1},
 		CostUSD: sessTestPtr(9.9), Models: []string{sessTestSmall},
 	}
 	// Only the rows before the seeded range: one model call, its failed tool
 	// call and one compaction. Labels, times and cost describe the session.
-	alpha.Prompts, alpha.ModelCalls, alpha.ToolCalls, alpha.ToolErrors, alpha.Subagents, alpha.Compactions = 0, 1, 1, 1, 0, 1
+	alpha.Prompts, alpha.ModelCalls, alpha.ToolCalls, alpha.ToolErrors, alpha.ToolPending, alpha.Subagents, alpha.Compactions = 0, 1, 1, 1, 0, 0, 1
 	alpha.Tokens = usage.TokenTotals{Input: 1000, Output: 1000, CacheRead: 1000, CacheCreate: 1000}
 	alpha.Models = []string{sessTestLarge}
 	page, err := s.Sessions(context.Background(), usage.SessionQuery{
@@ -450,7 +454,7 @@ func TestSessPageLimit(t *testing.T) {
 // sessTestAlphaDetail is the whole-session detail of s-alpha.
 func sessTestAlphaDetail() usage.SessionDetail {
 	session := sessTestRows()[sessTestAlpha]
-	session.Prompts, session.ModelCalls, session.ToolCalls, session.ToolErrors, session.Compactions = 2, 6, 6, 3, 2
+	session.Prompts, session.ModelCalls, session.ToolCalls, session.ToolErrors, session.ToolPending, session.Compactions = 2, 6, 6, 3, 1, 2
 	session.Tokens = usage.TokenTotals{Input: 6116, Output: 6227, CacheRead: 6308, CacheCreate: 6049}
 	return usage.SessionDetail{
 		Session: session,

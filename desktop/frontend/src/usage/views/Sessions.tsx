@@ -67,8 +67,20 @@ export function Sessions({ api, route, navigate, range, refresh }: ViewProps) {
     apply({ sort, search: '' })
   }
 
-  const list = useSessionPages(api, { range, project: route.project, sort, search }, refresh)
-  const open = (sessionId: string) => navigate({ view: 'session', sessionId })
+  const list = useSessionPages(
+    api,
+    { range, project: route.project, client: route.client, rootId: route.rootId, sort, search },
+    refresh,
+  )
+  const open = (sessionId: string) =>
+    navigate({
+      view: 'session',
+      sessionId,
+      days: route.days,
+      project: route.project,
+      client: route.client,
+      rootId: route.rootId,
+    })
 
   return (
     <>

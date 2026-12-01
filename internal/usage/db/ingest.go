@@ -44,14 +44,15 @@ func ingestTables() []ingestTable {
 const (
 	// A batch read from offset zero restarts the file, so its skipped count
 	// replaces the stored one instead of adding to it.
-	ingestFileSQL = `INSERT INTO file(path,project_key,offset,size,mod_ms,skipped,unreadable,scanned_ms) VALUES(?1,?2,?3,?4,?5,?6,0,?7)
+	ingestFileSQL = `INSERT INTO file(path,project_key,offset,size,mod_ms,skipped,unreadable,scanned_ms,root_id,client) VALUES(?1,?2,?3,?4,?5,?6,0,?7,?9,?10)
 		ON CONFLICT(path) DO UPDATE SET offset=excluded.offset,size=excluded.size,mod_ms=excluded.mod_ms,
-		 skipped=CASE WHEN ?8=0 THEN excluded.skipped ELSE file.skipped+excluded.skipped END,unreadable=0,scanned_ms=excluded.scanned_ms`
+		 skipped=CASE WHEN ?8=0 THEN excluded.skipped ELSE file.skipped+excluded.skipped END,unreadable=0,scanned_ms=excluded.scanned_ms,
+		 root_id=excluded.root_id,client=excluded.client`
 	ingestProjectSQL = `INSERT INTO project(project_key,path) VALUES(?,?)
 		ON CONFLICT(project_key) DO UPDATE SET path=CASE WHEN excluded.path<>'' THEN excluded.path ELSE project.path END`
 	// Empty attributes and zero times of a later batch never erase what an
 	// earlier batch stored.
-	ingestStreamSQL = `INSERT INTO stream(session_id,agent_id,project_key,file_path,agent_type,project_path,title,entrypoint,client_version,git_branch,first_ms,last_ms) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)
+	ingestStreamSQL = `INSERT INTO stream(session_id,agent_id,project_key,file_path,agent_type,project_path,title,entrypoint,client_version,git_branch,first_ms,last_ms,root_id,client) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 		ON CONFLICT(session_id,agent_id) DO UPDATE SET
 		 agent_type=CASE WHEN excluded.agent_type<>'' THEN excluded.agent_type ELSE stream.agent_type END,
 		 project_path=CASE WHEN excluded.project_path<>'' THEN excluded.project_path ELSE stream.project_path END,
@@ -60,21 +61,23 @@ const (
 		 client_version=CASE WHEN excluded.client_version<>'' THEN excluded.client_version ELSE stream.client_version END,
 		 git_branch=CASE WHEN excluded.git_branch<>'' THEN excluded.git_branch ELSE stream.git_branch END,
 		 first_ms=CASE WHEN excluded.first_ms=0 THEN stream.first_ms WHEN stream.first_ms=0 THEN excluded.first_ms ELSE MIN(stream.first_ms,excluded.first_ms) END,
-		 last_ms=MAX(stream.last_ms,excluded.last_ms)`
-	ingestModelCallSQL  = `INSERT OR REPLACE INTO model_call(session_id,agent_id,key,project_key,at_ms,model,input,output,cache_read,cache_create,thinking,stop_reason,skill,plugin) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
-	ingestToolCallSQL   = `INSERT OR REPLACE INTO tool_call(session_id,key,agent_id,project_key,at_ms,name,category,mcp_server,mcp_tool,plugin,skill,subagent_type,target,message_key) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
-	ingestToolResultSQL = `INSERT OR REPLACE INTO tool_result(session_id,key,project_key,at_ms,is_error,interrupted,duration_ms,sandbox_violations) VALUES(?,?,?,?,?,?,?,?)`
-	ingestPromptSQL     = `INSERT OR REPLACE INTO prompt(session_id,key,agent_id,project_key,at_ms,source,chars) VALUES(?,?,?,?,?,?,?)`
-	ingestHookSQL       = `INSERT OR REPLACE INTO hook_run(session_id,key,agent_id,project_key,at_ms,event,name,tool_use_key,status,exit_code,duration_ms) VALUES(?,?,?,?,?,?,?,?,?,?,?)`
-	ingestTurnSQL       = `INSERT OR REPLACE INTO turn_end(session_id,key,project_key,at_ms,duration_ms,messages) VALUES(?,?,?,?,?,?)`
-	ingestCompactionSQL = `INSERT OR REPLACE INTO compaction(session_id,key,agent_id,project_key,at_ms,trigger_code,pre_tokens) VALUES(?,?,?,?,?,?,?)`
+		 last_ms=MAX(stream.last_ms,excluded.last_ms),
+		 root_id=excluded.root_id,
+		 client=excluded.client`
+	ingestModelCallSQL  = `INSERT OR REPLACE INTO model_call(session_id,agent_id,key,project_key,at_ms,model,input,output,cache_read,cache_create,thinking,stop_reason,skill,plugin,root_id,client) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
+	ingestToolCallSQL   = `INSERT OR REPLACE INTO tool_call(session_id,key,agent_id,project_key,at_ms,name,category,mcp_server,mcp_tool,plugin,skill,subagent_type,target,message_key,root_id,client) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
+	ingestToolResultSQL = `INSERT OR REPLACE INTO tool_result(session_id,key,project_key,at_ms,is_error,interrupted,duration_ms,sandbox_violations,root_id,client) VALUES(?,?,?,?,?,?,?,?,?,?)`
+	ingestPromptSQL     = `INSERT OR REPLACE INTO prompt(session_id,key,agent_id,project_key,at_ms,source,chars,root_id,client) VALUES(?,?,?,?,?,?,?,?,?)`
+	ingestHookSQL       = `INSERT OR REPLACE INTO hook_run(session_id,key,agent_id,project_key,at_ms,event,name,tool_use_key,status,exit_code,duration_ms,root_id,client) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`
+	ingestTurnSQL       = `INSERT OR REPLACE INTO turn_end(session_id,key,project_key,at_ms,duration_ms,messages,root_id,client) VALUES(?,?,?,?,?,?,?,?)`
+	ingestCompactionSQL = `INSERT OR REPLACE INTO compaction(session_id,key,agent_id,project_key,at_ms,trigger_code,pre_tokens,root_id,client) VALUES(?,?,?,?,?,?,?,?,?)`
 	// The running cost is cumulative, so only a state at least as new as the
 	// stored one may replace it; a re-read of an older range must not. A cost
 	// line carries no time of its own: when it is the first line of a batch
 	// its time is zero, and it is then the latest line of the file, so it
 	// replaces the stored state and keeps the stored time.
-	ingestCostSQL = `INSERT INTO cost_state(session_id,project_key,at_ms,total_cost_usd,api_duration_ms,tool_duration_ms,lines_added,lines_removed) VALUES(?,?,?,?,?,?,?,?)
-		ON CONFLICT(session_id) DO UPDATE SET at_ms=CASE WHEN excluded.at_ms=0 THEN cost_state.at_ms ELSE excluded.at_ms END,total_cost_usd=excluded.total_cost_usd,api_duration_ms=excluded.api_duration_ms,tool_duration_ms=excluded.tool_duration_ms,lines_added=excluded.lines_added,lines_removed=excluded.lines_removed
+	ingestCostSQL = `INSERT INTO cost_state(session_id,project_key,at_ms,total_cost_usd,api_duration_ms,tool_duration_ms,lines_added,lines_removed,root_id,client) VALUES(?,?,?,?,?,?,?,?,?,?)
+		ON CONFLICT(session_id) DO UPDATE SET at_ms=CASE WHEN excluded.at_ms=0 THEN cost_state.at_ms ELSE excluded.at_ms END,total_cost_usd=excluded.total_cost_usd,api_duration_ms=excluded.api_duration_ms,tool_duration_ms=excluded.tool_duration_ms,lines_added=excluded.lines_added,lines_removed=excluded.lines_removed,root_id=excluded.root_id,client=excluded.client
 		WHERE excluded.at_ms = 0 OR excluded.at_ms >= cost_state.at_ms`
 )
 
@@ -85,7 +88,7 @@ const (
 	// The size and modification time of the last successful read are kept on
 	// an existing row and left zero on a new one, so the file still looks
 	// changed to the scanner and is tried again.
-	ingestMarkSQL = `INSERT INTO file(path,project_key,offset,size,mod_ms,skipped,unreadable,scanned_ms) VALUES(?,?,0,0,0,0,1,?)
+	ingestMarkSQL = `INSERT INTO file(path,project_key,offset,size,mod_ms,skipped,unreadable,scanned_ms,root_id,client) VALUES(?,?,0,0,0,0,1,?,?,?)
 		ON CONFLICT(path) DO UPDATE SET unreadable=1,scanned_ms=excluded.scanned_ms WHERE file.unreadable=0`
 	// Forgetting the last seen size and modification time as well makes every
 	// tracked file look changed, whichever of the three the scanner compares.
@@ -298,13 +301,30 @@ func (s *Store) Apply(ctx context.Context, file usage.FileRef, batch usage.Batch
 	})
 }
 
+func ingestMeta(file usage.FileRef, sess usage.SessionPatch) (rootID, client string) {
+	rootID = file.RootID
+	if rootID == "" {
+		rootID = sess.RootID
+	}
+	if rootID == "" {
+		rootID = usage.DefaultRootID(usage.ClientClaude)
+	}
+	c := sess.Client
+	if c == "" {
+		c = file.Client
+	}
+	client = string(usage.EffectiveClient(c))
+	return rootID, client
+}
+
 // ingestWrite writes the cursor, the project, the stream and every record of
 // batch.
 func (s *Store) ingestWrite(ctx context.Context, tx *sql.Tx, file usage.FileRef, batch usage.Batch) error {
 	project := file.ProjectKey
 	sess := batch.Session
+	rootID, client := ingestMeta(file, sess)
 	if _, err := tx.ExecContext(ctx, ingestFileSQL, file.Path, project, batch.NextOffset, file.Size, toMS(file.ModTime),
-		batch.Skipped, toMS(s.now()), batch.BaseOffset); err != nil {
+		batch.Skipped, toMS(s.now()), batch.BaseOffset, rootID, client); err != nil {
 		return fmt.Errorf("write file cursor: %w", err)
 	}
 	if _, err := tx.ExecContext(ctx, ingestProjectSQL, project, ingestRootPath(sess)); err != nil {
@@ -312,11 +332,11 @@ func (s *Store) ingestWrite(ctx context.Context, tx *sql.Tx, file usage.FileRef,
 	}
 	if sess.SessionID != "" {
 		if _, err := tx.ExecContext(ctx, ingestStreamSQL, sess.SessionID, sess.AgentID, project, file.Path, sess.AgentType,
-			sess.ProjectPath, sess.Title, sess.Entrypoint, sess.ClientVersion, sess.GitBranch, toMS(sess.FirstAt), toMS(sess.LastAt)); err != nil {
+			sess.ProjectPath, sess.Title, sess.Entrypoint, sess.ClientVersion, sess.GitBranch, toMS(sess.FirstAt), toMS(sess.LastAt), rootID, client); err != nil {
 			return fmt.Errorf("write stream: %w", err)
 		}
 	}
-	if err := ingestRecords(ctx, tx, project, batch); err != nil {
+	if err := ingestRecords(ctx, tx, project, rootID, client, batch); err != nil {
 		return err
 	}
 	cost := ingestRootCost(batch)
@@ -324,7 +344,7 @@ func (s *Store) ingestWrite(ctx context.Context, tx *sql.Tx, file usage.FileRef,
 		return nil
 	}
 	if _, err := tx.ExecContext(ctx, ingestCostSQL, cost.SessionID, project, toMS(cost.At), cost.TotalCostUSD,
-		cost.APIDurationMs, cost.ToolDurationMs, cost.LinesAdded, cost.LinesRemoved); err != nil {
+		cost.APIDurationMs, cost.ToolDurationMs, cost.LinesAdded, cost.LinesRemoved, rootID, client); err != nil {
 		return fmt.Errorf("write cost state: %w", err)
 	}
 	return nil
@@ -332,43 +352,43 @@ func (s *Store) ingestWrite(ctx context.Context, tx *sql.Tx, file usage.FileRef,
 
 // ingestRecords writes the keyed records of batch. Each one replaces the row
 // with the same natural key, which makes re-reading a range idempotent.
-func ingestRecords(ctx context.Context, tx *sql.Tx, project string, batch usage.Batch) error {
+func ingestRecords(ctx context.Context, tx *sql.Tx, project, rootID, client string, batch usage.Batch) error {
 	if err := ingestEach(ctx, tx, ingestModelCallSQL, batch.ModelCalls, func(m usage.ModelCall) []any {
 		return []any{m.SessionID, m.AgentID, m.Key, project, toMS(m.At), m.Model, m.Input, m.Output, m.CacheRead,
-			m.CacheCreate, m.Thinking, m.StopReason, m.Skill, m.Plugin}
+			m.CacheCreate, m.Thinking, m.StopReason, m.Skill, m.Plugin, rootID, client}
 	}); err != nil {
 		return fmt.Errorf("write model calls: %w", err)
 	}
 	if err := ingestEach(ctx, tx, ingestToolCallSQL, batch.ToolCalls, func(c usage.ToolCall) []any {
 		return []any{c.SessionID, c.Key, c.AgentID, project, toMS(c.At), c.Name, string(c.Category), c.MCPServer,
-			c.MCPTool, c.Plugin, c.Skill, c.SubagentType, c.Target, c.MessageKey}
+			c.MCPTool, c.Plugin, c.Skill, c.SubagentType, c.Target, c.MessageKey, rootID, client}
 	}); err != nil {
 		return fmt.Errorf("write tool calls: %w", err)
 	}
 	if err := ingestEach(ctx, tx, ingestToolResultSQL, batch.ToolResults, func(r usage.ToolResult) []any {
 		return []any{r.SessionID, r.Key, project, toMS(r.At), ingestFlag(r.IsError), ingestFlag(r.Interrupted),
-			r.DurationMs, r.SandboxViolations}
+			r.DurationMs, r.SandboxViolations, rootID, client}
 	}); err != nil {
 		return fmt.Errorf("write tool results: %w", err)
 	}
 	if err := ingestEach(ctx, tx, ingestPromptSQL, batch.Prompts, func(p usage.Prompt) []any {
-		return []any{p.SessionID, p.Key, p.AgentID, project, toMS(p.At), p.Source, p.Chars}
+		return []any{p.SessionID, p.Key, p.AgentID, project, toMS(p.At), p.Source, p.Chars, rootID, client}
 	}); err != nil {
 		return fmt.Errorf("write prompts: %w", err)
 	}
 	if err := ingestEach(ctx, tx, ingestHookSQL, batch.Hooks, func(h usage.HookRun) []any {
 		return []any{h.SessionID, h.Key, h.AgentID, project, toMS(h.At), h.Event, h.Name, h.ToolUseKey,
-			string(h.Status), h.ExitCode, h.DurationMs}
+			string(h.Status), h.ExitCode, h.DurationMs, rootID, client}
 	}); err != nil {
 		return fmt.Errorf("write hook runs: %w", err)
 	}
 	if err := ingestEach(ctx, tx, ingestTurnSQL, batch.Turns, func(e usage.TurnEnd) []any {
-		return []any{e.SessionID, e.Key, project, toMS(e.At), e.DurationMs, e.Messages}
+		return []any{e.SessionID, e.Key, project, toMS(e.At), e.DurationMs, e.Messages, rootID, client}
 	}); err != nil {
 		return fmt.Errorf("write turn ends: %w", err)
 	}
 	if err := ingestEach(ctx, tx, ingestCompactionSQL, batch.Compactions, func(c usage.Compaction) []any {
-		return []any{c.SessionID, c.Key, c.AgentID, project, toMS(c.At), c.Trigger, c.PreTokens}
+		return []any{c.SessionID, c.Key, c.AgentID, project, toMS(c.At), c.Trigger, c.PreTokens, rootID, client}
 	}); err != nil {
 		return fmt.Errorf("write compactions: %w", err)
 	}
@@ -383,6 +403,7 @@ func (s *Store) MarkUnreadable(ctx context.Context, file usage.FileRef) error {
 	if file.Path == "" || file.ProjectKey == "" {
 		return fmt.Errorf("%s: file path and project key are required: %w", ingestOpMark, usage.ErrBadRequest)
 	}
+	rootID, client := ingestMeta(file, usage.SessionPatch{})
 	return s.ingestInTx(ctx, ingestOpMark, func(tx *sql.Tx) error {
 		// A scan that was overtaken by an exclusion or a withdrawal must not
 		// bring back a cursor that was just deleted; nothing would clear it.
@@ -390,7 +411,7 @@ func (s *Store) MarkUnreadable(ctx context.Context, file usage.FileRef) error {
 		if err != nil || !collecting {
 			return err
 		}
-		changed, err := ingestExec(ctx, tx, ingestMarkSQL, file.Path, file.ProjectKey, toMS(s.now()))
+		changed, err := ingestExec(ctx, tx, ingestMarkSQL, file.Path, file.ProjectKey, toMS(s.now()), rootID, client)
 		if err != nil || changed == 0 {
 			return err
 		}

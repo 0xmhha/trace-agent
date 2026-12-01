@@ -22,9 +22,8 @@ import (
 	"github.com/0xmhha/trace-agent/internal/usage"
 	"github.com/0xmhha/trace-agent/internal/usage/db"
 	"github.com/0xmhha/trace-agent/internal/usage/insight"
+	"github.com/0xmhha/trace-agent/internal/usage/provider"
 	"github.com/0xmhha/trace-agent/internal/usage/service"
-	"github.com/0xmhha/trace-agent/internal/usage/timeline"
-	"github.com/0xmhha/trace-agent/internal/usage/transcript"
 	wruntime "github.com/wailsapp/wails/v2/pkg/runtime"
 )
 
@@ -193,7 +192,7 @@ func newUsageIARuntime(ctx context.Context, t *testing.T) *usageRuntime {
 	t.Cleanup(func() { _ = numbers.Close() })
 	svc, err := service.New(service.Config{
 		Store: numbers, Root: presentUsageRoot(t, time.Now()), RootLabel: usageIARootLabel,
-		Scan: transcript.Scan, Timeline: timeline.Read, Evaluate: insight.Evaluate,
+		Scan: provider.Scan, Timeline: provider.Timeline, Evaluate: insight.Evaluate,
 		Now: time.Now, Location: time.Local,
 	})
 	if err != nil {

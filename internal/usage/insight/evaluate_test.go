@@ -12,7 +12,7 @@ import (
 )
 
 // ruleCount is the number of rules in the design's rule table.
-const ruleCount = 13
+const ruleCount = 16
 
 func fixedNow() time.Time {
 	return time.Date(2026, time.January, 2, 3, 4, 5, 0, time.UTC)
@@ -86,10 +86,13 @@ func TestEvaluateOrdersBySeverityThenRuleThenID(t *testing.T) {
 		"ext-error-rate:deploy-script",
 		"ext-rejected",
 		"failing-hook:PreToolUse:Bash",
+		"high-error-session",
 		"slow-hook:Stop",
 		"tool-error-rate:Bash",
+		"unanswered-tool-calls",
 		// info
 		"bash-instead-of-tools",
+		"broad-prompt-churn",
 		"frequent-compaction",
 		"low-cache-hit",
 		"repeated-external-program:curl",
@@ -136,11 +139,12 @@ func TestEvaluateCountsRulesNotInsights(t *testing.T) {
 		t.Fatalf("items = %v, want %v", got, wantIDs)
 	}
 	// Passed: tool-error-rate, low-cache-hit, frequent-compaction,
-	// bash-instead-of-tools, repeated-external-program, token-concentration.
+	// bash-instead-of-tools, repeated-external-program, token-concentration,
+	// unanswered-tool-calls.
 	// Skipped: mcp-server-error-rate, slow-hook, failing-hook, single-model,
-	// ext-error-rate, ext-rejected.
-	if report.RulesFired != 1 || report.RulesPassed != 6 || report.RulesSkipped != 6 {
-		t.Fatalf("fired/passed/skipped = %d/%d/%d, want 1/6/6",
+	// ext-error-rate, ext-rejected, high-error-session, broad-prompt-churn.
+	if report.RulesFired != 1 || report.RulesPassed != 7 || report.RulesSkipped != 8 {
+		t.Fatalf("fired/passed/skipped = %d/%d/%d, want 1/7/8",
 			report.RulesFired, report.RulesPassed, report.RulesSkipped)
 	}
 	if total := report.RulesFired + report.RulesPassed + report.RulesSkipped; total != ruleCount {

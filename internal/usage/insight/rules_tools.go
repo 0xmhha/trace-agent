@@ -101,6 +101,7 @@ func evalToolErrorRate(in usage.InsightInput) verdict {
 				w.countOf(w.say(m.failed, name), tool.Errors, tool.Calls, unitCalls),
 				w.share(w.say(m.rate), tool.Errors, tool.Calls),
 			},
+			sessionIDs:     in.ToolSessions[tool.Name],
 			recommendation: toolAdvice(w, m, tool.Name),
 		})
 	}
@@ -114,10 +115,12 @@ func isMCPTool(tool usage.ToolUsage) bool {
 // toolAdvice is the next step for a failing tool. Tools without an entry of
 // their own get the general advice.
 func toolAdvice(w writer, m toolErrorText, name string) *usage.Recommendation {
-	switch name {
-	case usage.ToolNameBash:
+	if usage.IsShellTool(name) {
 		return w.recommend(usage.RecommendSetting, m.bash, settingPermissionsAllow)
-	case toolNameEdit, toolNameWrite, toolNameMultiEdit, toolNameNotebookEdit:
+	}
+	switch name {
+	case toolNameEdit, toolNameWrite, toolNameMultiEdit, toolNameNotebookEdit,
+		"edit_file", "write_file", "apply_patch":
 		return w.recommend(usage.RecommendHabit, m.edit, toolNameRead)
 	default:
 		return w.recommend(usage.RecommendHabit, m.general, name)
@@ -184,6 +187,7 @@ func evalMCPServerErrorRate(in usage.InsightInput) verdict {
 				w.countOf(w.say(m.failed, name), server.Errors, server.Calls, unitCalls),
 				w.share(w.say(m.rate), server.Errors, server.Calls),
 			},
+			sessionIDs:     in.ToolSessions["mcp:"+server.Name],
 			recommendation: w.recommend(usage.RecommendMCP, m.advice, server.Name),
 		})
 	}

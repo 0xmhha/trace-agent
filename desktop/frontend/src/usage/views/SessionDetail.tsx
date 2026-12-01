@@ -12,6 +12,8 @@ import { BackButton, Header } from './session/Header'
 import { ToolsTab } from './session/ToolsTab'
 import { sessionTabs, type SessionTab } from './session/route'
 import { useSessionView } from './session/useSessionView'
+import { InsightCard } from './insights/InsightCard'
+import './insights.css'
 import './session.css'
 
 const sourceNotes: Record<Exclude<SourceState, 'available'>, { text: MessageKey; className: string }> = {
@@ -25,7 +27,14 @@ const ID_SLOT = '{id}'
 /** The session detail view: one session's summary, timeline, tools, token flow, sub-agents and extension events. */
 export function SessionDetail(props: ViewProps) {
   const { route, navigate } = props
-  const back = () => navigate({ view: 'sessions', days: route.days, project: route.project })
+  const back = () =>
+    navigate({
+      view: 'sessions',
+      days: route.days,
+      project: route.project,
+      client: route.client,
+      rootId: route.rootId,
+    })
   if (!route.sessionId)
     return (
       <Card title={t('session.noSessionTitle')}>
@@ -111,6 +120,28 @@ function SessionBody(p: ViewProps & { sessionId: string; onBack: () => void }) {
         <div className={sourceNote.className} role="status">
           {t(sourceNote.text)}
         </div>
+      )}
+      {(detail.insights?.length ?? 0) > 0 && (
+        <Card title={t('session.diagnosticsTitle')} hint={t('session.diagnosticsHint')}>
+          <div className="u-ins-list">
+            {(detail.insights ?? []).map((insight) => (
+              <InsightCard
+                key={insight.id}
+                insight={insight}
+                onOpenSession={(id) =>
+                  navigate({
+                    view: 'session',
+                    sessionId: id,
+                    days: route.days,
+                    project: route.project,
+                    client: route.client,
+                    rootId: route.rootId,
+                  })
+                }
+              />
+            ))}
+          </div>
+        </Card>
       )}
       <Tabs
         tabs={sessionTabs.map((tab) => ({ id: tab.id, label: t(tab.labelKey), count: counts[tab.id] }))}

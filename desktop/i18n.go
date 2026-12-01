@@ -129,6 +129,9 @@ const (
 	dlgIncludeTitle    dialogKey = "include.title"
 	dlgIncludeMessage  dialogKey = "include.message" // %[1]s: project
 	dlgIncludeAccept   dialogKey = "include.accept"
+	dlgRootTitle       dialogKey = "root.title"
+	dlgRootMessage     dialogKey = "root.message" // %[1]s: folder label
+	dlgRootAccept      dialogKey = "root.accept"
 	dlgClearTitle      dialogKey = "clear.title"
 	dlgClearMessage    dialogKey = "clear.message"
 	dlgClearAccept     dialogKey = "clear.accept"
@@ -180,6 +183,13 @@ var dialogCatalog = sync.OnceValue(func() map[dialogKey]map[usage.Locale]string 
 			ko: "제외한 프로젝트의 세션 기록을 다시 읽을까요?\n\n%[1]s",
 		},
 		dlgIncludeAccept: {en: "Collect again", ko: "다시 수집"},
+
+		dlgRootTitle: {en: "Enable session folder", ko: "세션 폴더 켜기"},
+		dlgRootMessage: {
+			en: "Read the session records in this folder again?\n\n%[1]s",
+			ko: "이 폴더의 세션 기록을 다시 읽을까요?\n\n%[1]s",
+		},
+		dlgRootAccept: {en: "Enable", ko: "켜기"},
 
 		dlgClearTitle: {en: "Delete usage data", ko: "사용 분석 자료 지우기"},
 		dlgClearMessage: {

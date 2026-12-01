@@ -137,6 +137,24 @@ func (s *fakeUsageService) SetConsent(_ context.Context, granted bool) error {
 	return nil
 }
 
+func (s *fakeUsageService) AddCustomRoot(_ context.Context, path, label string, client usage.AgentClient) (*usage.Status, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.handleErr["addCustomRoot"]; err != nil {
+		return nil, err
+	}
+	s.status.Roots = append(s.status.Roots, usage.SourceRoot{
+		ID:      usage.CustomRootID(path),
+		Client:  client,
+		Kind:    usage.RootCustom,
+		Label:   label,
+		Enabled: true,
+		Exists:  true,
+	})
+	st := s.status
+	return &st, nil
+}
+
 func (s *fakeUsageService) Handle(ctx context.Context, method string, params json.RawMessage) (json.RawMessage, error) {
 	if _, ok := ctx.Deadline(); !ok {
 		return nil, errors.New("service call without a deadline")

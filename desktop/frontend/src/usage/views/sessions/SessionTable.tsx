@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { clientLabel, clientTone } from '../../clients'
 import type { SessionRow, SessionSort } from '../../types'
 import {
   Pill,
@@ -106,6 +107,7 @@ function Row({ row, onOpen }: { row: SessionRow; onOpen: (id: string) => void })
           </span>
         </button>
         <span className="u-sess-project" title={row.projectPath || row.projectKey || undefined}>
+          {row.client && <Pill tone={clientTone(row.client)}>{clientLabel(row.client)}</Pill>}{' '}
           {baseName(row.projectPath || row.projectKey) || t('sessions.noProject')}
         </span>
       </th>
@@ -127,6 +129,11 @@ function Row({ row, onOpen }: { row: SessionRow; onOpen: (id: string) => void })
       <td className="num u-sess-tools">
         <Count value={row.toolCalls} unit="sessions.times" />
         <Failures calls={row.toolCalls} errors={row.toolErrors} />
+        {(row.toolPending ?? 0) > 0 && (
+          <Pill tone="warn" title={t('sessions.pendingTitle')}>
+            {t('sessions.pendingSome', { count: row.toolPending ?? 0, n: fmtInt(row.toolPending ?? 0) })}
+          </Pill>
+        )}
       </td>
       <td className="num">
         <Count value={row.subagents} unit="sessions.items" />

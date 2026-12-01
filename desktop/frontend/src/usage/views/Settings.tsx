@@ -7,6 +7,7 @@ import { ManageCard } from './settings/ManageCard'
 import { ProjectsCard } from './settings/ProjectsCard'
 import { ReadStateCard } from './settings/ReadStateCard'
 import { ReceiverCard } from './settings/ReceiverCard'
+import { SourcesRootsCard } from './settings/SourcesRootsCard'
 import { WatchCard } from './settings/WatchCard'
 import { WindowCard } from './settings/WindowCard'
 import { LanguageCard } from './settings/LanguageCard'
@@ -58,6 +59,17 @@ export function Settings({ api, route, navigate, status, refresh, onStatus }: Vi
     <div className="u-set">
       <div className="u-grid">
         <WatchCard {...card} />
+        <SourcesRootsCard
+          {...card}
+          onInspectRoot={(root) =>
+            navigate({
+              view: 'sessions',
+              days: route.days,
+              client: root.client === 'auto' ? undefined : root.client,
+              rootId: root.id,
+            })
+          }
+        />
         <WindowCard {...card} />
         <ReadStateCard coverage={coverage} />
         <ProjectsCard

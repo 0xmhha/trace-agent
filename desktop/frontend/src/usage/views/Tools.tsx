@@ -67,8 +67,8 @@ function TabBody(p: {
 /** Tools and extensions: tools, MCP servers, skills, plugins, hooks, sub-agents and Bash programs of the range. */
 export function ToolsView({ api, route, navigate, range, refresh }: ViewProps) {
   const load = useLoad(
-    () => api.tools({ range, project: route.project }),
-    [api, range, route.project, refresh],
+    () => api.tools({ range, project: route.project, client: route.client, rootId: route.rootId }),
+    [api, range, route.project, route.client, route.rootId, refresh],
   )
   const state = parseTab(route.tab)
   const setState = (next: TabState) => navigate({ ...route, tab: formatTab(next) })

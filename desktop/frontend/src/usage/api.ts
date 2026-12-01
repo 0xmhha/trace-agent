@@ -1,4 +1,5 @@
 import type {
+  AgentClient,
   ExtOverview,
   ExtPage,
   ExtQuery,
@@ -34,10 +35,14 @@ export interface UsageApi {
   extensions(q: Query): Promise<ExtOverview>
   extEvents(q: ExtQuery): Promise<ExtPage>
   setExcluded(project: string, excluded: boolean): Promise<Status>
+  setRootEnabled(rootId: string, enabled: boolean): Promise<Status>
+  removeCustomRoot(rootId: string): Promise<Status>
   setWindowDays(days: number): Promise<Status>
   rescan(): Promise<Status>
   clearData(): Promise<Status>
   setExtensionEnabled(enabled: boolean): Promise<Status>
+  /** Opens a native OS folder picker and registers a custom folder; null if cancelled. */
+  pickRoot(client: AgentClient): Promise<Status | null>
   /** Opens a native confirmation; resolves true when the user allowed it. */
   enableWatch(): Promise<boolean>
   disableWatch(): Promise<void>
@@ -50,6 +55,7 @@ type UsageBridge = {
   EnableUsageWatch: () => Promise<boolean>
   DisableUsageWatch: () => Promise<void>
   CopyExtensionSettings: () => Promise<void>
+  PickUsageRoot?: (client: string) => Promise<string>
 }
 
 function bridge(): UsageBridge {
@@ -71,7 +77,7 @@ export const nativeApi: UsageApi = {
   status: () => call('status'),
   overview: (q) => call('overview', q),
   sessions: (q) => call('sessions', q),
-  session: (sessionId) => call('session', { sessionId }),
+  session: (sessionId) => call('session', { sessionId, locale: getLocale() }),
   timeline: (r) => call('timeline', r),
   tools: (q) => call('tools', q),
   projects: (q) => call('projects', q),
@@ -80,10 +86,18 @@ export const nativeApi: UsageApi = {
   extensions: (q) => call('extensions', q),
   extEvents: (q) => call('extEvents', q),
   setExcluded: (project, excluded) => call('setExcluded', { project, excluded }),
+  setRootEnabled: (rootId, enabled) => call('setRootEnabled', { rootId, enabled }),
+  removeCustomRoot: (rootId) => call('removeCustomRoot', { rootId }),
   setWindowDays: (days) => call('setWindowDays', { days }),
   rescan: () => call('rescan'),
   clearData: () => call('clearData'),
   setExtensionEnabled: (enabled) => call('setExtensionEnabled', { enabled }),
+  pickRoot: async (client) => {
+    const b = bridge()
+    if (!b.PickUsageRoot) throw Error('bridge.missing')
+    const raw = await b.PickUsageRoot(client)
+    return raw ? (JSON.parse(raw) as Status) : null
+  },
   // async, so that a missing bridge rejects instead of throwing synchronously.
   enableWatch: async () => bridge().EnableUsageWatch(),
   disableWatch: async () => bridge().DisableUsageWatch(),

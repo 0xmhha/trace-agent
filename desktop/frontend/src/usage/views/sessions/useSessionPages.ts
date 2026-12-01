@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { errorText } from '../../../i18n'
 import type { UsageApi } from '../../api'
-import type { Coverage, Range, SessionQuery, SessionRow, SessionSort } from '../../types'
+import type { AgentClient, Coverage, Range, SessionQuery, SessionRow, SessionSort } from '../../types'
 import { useLoad } from '../../ui'
 
 /** Rows asked for per page. */
@@ -15,6 +15,8 @@ const MAX_REFILL_REQUESTS = 25
 export interface SessionListQuery {
   range: Range
   project?: string
+  client?: AgentClient
+  rootId?: string
   sort: SessionSort
   search: string
 }
@@ -63,7 +65,7 @@ const idle = { loading: false, error: '' }
  */
 function questionKey(q: SessionListQuery): string {
   const span = Date.parse(q.range.until) - Date.parse(q.range.from)
-  return JSON.stringify([q.project ?? '', q.sort, q.search, span])
+  return JSON.stringify([q.project ?? '', q.client ?? '', q.rootId ?? '', q.sort, q.search, span])
 }
 
 function withoutSeen(seen: SessionRow[], incoming: SessionRow[]): SessionRow[] {
@@ -105,11 +107,11 @@ export function useSessionPages(
   query: SessionListQuery,
   refresh: number,
 ): SessionPages {
-  const { range, project, sort, search } = query
+  const { range, project, client, rootId, sort, search } = query
   const key = questionKey(query)
   const base = useMemo<SessionQuery>(
-    () => ({ range, project, sort, search: search || undefined }),
-    [range, project, sort, search],
+    () => ({ range, project, client, rootId, sort, search: search || undefined }),
+    [range, project, client, rootId, sort, search],
   )
 
   // What is on screen now, for the next reload of the same question.

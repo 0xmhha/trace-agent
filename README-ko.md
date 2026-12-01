@@ -133,6 +133,7 @@ make -C desktop check
 
 - [확장 이벤트 API](docs/extension-api-ko.md) ([English](docs/extension-api.md))
 - [사용 분석 리팩토링 설계](docs/design/usage-refactor.md)
+- [멀티 클라이언트 세션 추적 및 LLM 디버깅 리팩토링](docs/design/multi-client-debugging-refactor.md)
 - [다국어 지원](docs/design/i18n.md) (영어)
 - [출처별 지원표](projects/trace-agent/source-support.md)
 

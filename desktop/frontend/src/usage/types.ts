@@ -1,6 +1,9 @@
 // Mirror of internal/usage/api.go and record.go. Keep field names identical
 // to the Go JSON tags; the Go file is the source of truth.
 
+export type AgentClient = 'claude' | 'antigravity' | 'codex' | 'auto'
+export type RootKind = 'default' | 'custom'
+export type DeliveryState = 'delivered' | 'error' | 'pending' | 'truncated' | 'orphan'
 export type ToolCategory = 'builtin' | 'mcp' | 'skill' | 'agent'
 export type HookStatus = 'success' | 'error' | 'blocked' | 'unknown'
 export type CoverageState = 'complete' | 'partial' | 'scanning' | 'disabled'
@@ -47,9 +50,29 @@ export interface Range {
 export interface Query {
   range: Range
   project?: string
+  client?: AgentClient
+  rootId?: string
   binHours?: number
   /** Language of generated text such as insights; see i18n LOCALES. */
   locale?: string
+}
+export interface SourceRoot {
+  id: string
+  client: AgentClient
+  kind: RootKind
+  label: string
+  enabled: boolean
+  exists: boolean
+}
+export interface ClientUsage {
+  client: AgentClient
+  sessions: number
+  prompts: number
+  modelCalls: number
+  toolCalls: number
+  toolErrors: number
+  toolPending: number
+  tokens: TokenTotals
 }
 export interface TokenTotals {
   input: number
@@ -121,6 +144,7 @@ export interface Overview {
   modelCalls: number
   toolCalls: number
   toolErrors: number
+  toolPending?: number
   subagents: number
   compactions: number
   activeDays: number
@@ -129,6 +153,7 @@ export interface Overview {
   costSessions: number
   cacheHitRatio: number | null
   series: Bin[]
+  clients?: ClientUsage[]
   models: ModelUsage[]
   projects: ProjectUsage[]
   tools: ToolUsage[]
@@ -152,6 +177,8 @@ export interface Projects {
 export interface SessionQuery {
   range: Range
   project?: string
+  client?: AgentClient
+  rootId?: string
   sort?: SessionSort
   search?: string
   limit?: number
@@ -159,6 +186,8 @@ export interface SessionQuery {
 }
 export interface SessionRow {
   id: string
+  client?: AgentClient
+  rootId?: string
   title: string
   projectKey: string
   projectPath: string
@@ -170,6 +199,7 @@ export interface SessionRow {
   modelCalls: number
   toolCalls: number
   toolErrors: number
+  toolPending?: number
   subagents: number
   compactions: number
   tokens: TokenTotals
@@ -212,10 +242,12 @@ export interface SessionDetail {
   turns: TurnPoint[]
   turnsTruncated: boolean
   extSources: GroupUsage[]
+  insights?: Insight[]
 }
 export interface TimelineRequest {
   sessionId: string
   agentId?: string
+  client?: AgentClient
   cursor?: string
   limit?: number
 }
@@ -223,8 +255,11 @@ export interface TimelineTool {
   useId: string
   name: string
   category: ToolCategory
+  command?: string
+  summary?: string
   input?: string
   isError: boolean
+  delivery?: DeliveryState
   durationMs?: number
 }
 export interface TimelineHook {
@@ -349,6 +384,7 @@ export interface ExtPage {
 export interface Status {
   consent: boolean
   root: string
+  roots?: SourceRoot[]
   windowDays: number
   scanning: boolean
   filesTotal: number

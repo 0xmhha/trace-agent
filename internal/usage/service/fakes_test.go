@@ -377,6 +377,43 @@ func (f *fakeStore) ExtEvents(_ context.Context, q usage.ExtQuery) (usage.ExtPag
 	return page, nil
 }
 
+func (f *fakeStore) UpsertCustomRoot(_ context.Context, root usage.CustomRoot) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.fail["UpsertCustomRoot"]; err != nil {
+		return err
+	}
+	f.settings.CustomRoots = append(f.settings.CustomRoots, root)
+	f.version++
+	return nil
+}
+
+func (f *fakeStore) RemoveCustomRoot(_ context.Context, rootID string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.fail["RemoveCustomRoot"]; err != nil {
+		return err
+	}
+	f.settings.CustomRoots = slices.DeleteFunc(f.settings.CustomRoots, func(r usage.CustomRoot) bool { return r.ID == rootID })
+	f.version++
+	return nil
+}
+
+func (f *fakeStore) SetRootEnabled(_ context.Context, rootID string, enabled bool) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.fail["SetRootEnabled"]; err != nil {
+		return err
+	}
+	if enabled {
+		f.settings.DisabledRoots = slices.DeleteFunc(f.settings.DisabledRoots, func(id string) bool { return id == rootID })
+	} else if !slices.Contains(f.settings.DisabledRoots, rootID) {
+		f.settings.DisabledRoots = append(f.settings.DisabledRoots, rootID)
+	}
+	f.version++
+	return nil
+}
+
 // lineScan is a ScanFunc that honours the scanner contract without parsing:
 // it consumes complete lines until EOF or the first line boundary at or
 // after MaxBytes, and leaves a trailing partial line unread.

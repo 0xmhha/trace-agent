@@ -264,10 +264,16 @@ func session(id string, tokens, compactions int64) usage.SessionRow {
 
 // busyInput fires every rule at least once and covers all three severities.
 func busyInput() usage.InsightInput {
+	s1 := session("s-01", 4000, 4)
+	s1.Prompts, s1.ToolCalls, s1.ToolErrors, s1.ToolPending = 2, 60, 20, 2
+	s2 := session("s-02", 1500, 2)
+	s2.Prompts, s2.ToolCalls, s2.ToolErrors, s2.ToolPending = 5, 20, 2, 1
 	return usage.InsightInput{
 		Overview: usage.Overview{
 			Sessions:      25,
 			ModelCalls:    300,
+			ToolCalls:     580,
+			ToolPending:   3,
 			CacheHitRatio: ptr(0.3),
 			Tokens:        usage.TokenTotals{Input: 5000, Output: 1000, CacheRead: 3000, CacheCreate: 2000},
 			Models:        []usage.ModelUsage{{Model: modelLarge, Calls: 300}},
@@ -289,7 +295,7 @@ func busyInput() usage.InsightInput {
 			},
 		},
 		Sessions: []usage.SessionRow{
-			session("s-01", 4000, 4), session("s-02", 1500, 2), session("s-03", 1200, 3),
+			s1, s2, session("s-03", 1200, 3),
 			session("s-04", 900, 0), session("s-05", 800, 0), session("s-06", 700, 1),
 		},
 		Ext: []usage.ExtSourceRow{

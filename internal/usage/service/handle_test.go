@@ -324,8 +324,16 @@ func TestHandleStatus(t *testing.T) {
 		f.version = 42
 	})
 	want := usage.Status{
-		Consent:     true,
-		Root:        testLabel,
+		Consent: true,
+		Root:    testLabel,
+		Roots: []usage.SourceRoot{{
+			ID:      usage.DefaultRootID(usage.ClientClaude),
+			Client:  usage.ClientClaude,
+			Kind:    usage.RootDefault,
+			Label:   testLabel,
+			Enabled: true,
+			Exists:  true,
+		}},
 		WindowDays:  14,
 		FilesTotal:  2,
 		FilesDone:   2,
@@ -632,11 +640,13 @@ func responseTypes() map[string]struct {
 		usage.MethodInsights:     {ranged, &usage.InsightReport{}},
 		usage.MethodExtensions:   {ranged, &usage.ExtOverview{}},
 		usage.MethodExtEvents:    {``, &usage.ExtPage{}},
-		usage.MethodSetExcluded:  {`{"project":"beta","excluded":true}`, &usage.Status{}},
-		usage.MethodSetWindow:    {`{"days":30}`, &usage.Status{}},
-		usage.MethodRescan:       {``, &usage.Status{}},
-		usage.MethodSetExtension: {`{"enabled":true}`, &usage.Status{}},
-		usage.MethodClearData:    {``, &usage.Status{}},
+		usage.MethodSetExcluded:    {`{"project":"beta","excluded":true}`, &usage.Status{}},
+		usage.MethodSetWindow:      {`{"days":30}`, &usage.Status{}},
+		usage.MethodRescan:         {``, &usage.Status{}},
+		usage.MethodSetExtension:   {`{"enabled":true}`, &usage.Status{}},
+		usage.MethodSetRootEnabled: {`{"rootId":"default:claude","enabled":true}`, &usage.Status{}},
+		usage.MethodRemoveRoot:     {`{"rootId":"custom:test"}`, &usage.Status{}},
+		usage.MethodClearData:      {``, &usage.Status{}},
 	}
 }
 

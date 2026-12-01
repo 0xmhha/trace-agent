@@ -46,6 +46,8 @@ export const en = {
   failuresSome: '{n} failed · {pct}',
   failuresNone: '0 failed',
   failureRateHigh: 'A high share of tool calls failed',
+  pendingSome: '{n} unanswered',
+  pendingTitle: 'Tool calls that received no response',
 
   // Token split bar and its legend.
   tokenBar: 'Token bar',
@@ -100,6 +102,8 @@ export const ko: Record<keyof typeof en, string> = {
   failuresSome: '실패 {n}건 · {pct}',
   failuresNone: '실패 0건',
   failureRateHigh: '도구 호출 가운데 실패한 비율이 높습니다',
+  pendingSome: '미전달 {n}건',
+  pendingTitle: '응답이 전달되지 않은 도구 호출',
 
   tokenBar: '토큰 막대',
   legendLabel: '토큰 막대 범례',

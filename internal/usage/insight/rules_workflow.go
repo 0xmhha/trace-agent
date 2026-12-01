@@ -178,20 +178,29 @@ func evalBashOverTools(in usage.InsightInput) verdict {
 		evidence = append(evidence, w.count(w.say(m.program, program.Name), program.Calls, unitRuns))
 		names = append(names, program.Name)
 	}
+	var sessionIDs []string
+	for _, program := range used {
+		for _, sid := range in.ProgramSessions[program.Name] {
+			if !slices.Contains(sessionIDs, sid) {
+				sessionIDs = append(sessionIDs, sid)
+			}
+		}
+	}
 	return verdict{judged: true, findings: []finding{{
 		severity:       usage.SeverityInfo,
 		title:          w.say(m.title, formatShare(readCalls, bashCalls)),
 		detail:         w.say(m.detail, strings.Join(names, programListSeparator), formatCount(readCalls)),
 		evidence:       evidence,
+		sessionIDs:     sessionIDs,
 		recommendation: w.recommend(usage.RecommendHabit, m.advice, ""),
 	}}}
 }
 
-// bashCallCount is the number of Bash calls of the range.
+// bashCallCount is the number of shell tool calls across clients in the range.
 func bashCallCount(tools usage.Tools) int64 {
 	var toolCalls, programCalls int64
 	for _, tool := range tools.Tools {
-		if tool.Name == usage.ToolNameBash {
+		if usage.IsShellTool(tool.Name) {
 			toolCalls += tool.Calls
 		}
 	}
@@ -359,6 +368,7 @@ func evalRepeatedProgram(in usage.InsightInput) verdict {
 			evidence: []usage.Evidence{
 				w.countOf(w.say(m.runs, program.Name), program.Calls, bashCalls, unitRuns),
 			},
+			sessionIDs:     in.ProgramSessions[program.Name],
 			recommendation: w.recommend(entry.kind, entry.advice, ""),
 		})
 	}

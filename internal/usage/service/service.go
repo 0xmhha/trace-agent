@@ -5,22 +5,27 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"time"
 
 	"github.com/0xmhha/trace-agent/internal/usage"
 )
 
-// Config wires the service. Root is the absolute path of the transcript root
-// and RootLabel its display form without the home directory. Extension may
-// be nil; the endpoint is then reported as disabled and setExtensionEnabled
-// is refused. OnError may be nil; when set, Run hands it the error of a scan
-// pass or a prune that failed, because Run itself keeps going.
+// Config wires the service. Root is the absolute path of the primary transcript
+// root and RootLabel its display form without the home directory. Roots
+// optionally supplies the full set of default client roots (Claude Code,
+// Antigravity CLI, Codex). Extension may be nil; the endpoint is then reported
+// as disabled and setExtensionEnabled is refused. OnError may be nil; when set,
+// Run hands it the error of a scan pass or a prune that failed, because Run
+// itself keeps going.
 type Config struct {
 	Store     Store
 	Root      string
 	RootLabel string
+	Roots     []usage.SourceRoot
 	Scan      ScanFunc
 	Timeline  TimelineFunc
 	Evaluate  EvaluateFunc
@@ -69,6 +74,12 @@ type Service struct {
 // New validates cfg. Store, Root, Scan, Timeline, Evaluate and Now are
 // required; Location defaults to UTC and Interval to DefaultInterval.
 func New(cfg Config) (*Service, error) {
+	if cfg.Root == "" && len(cfg.Roots) > 0 {
+		cfg.Root = cfg.Roots[0].Path
+		if cfg.RootLabel == "" {
+			cfg.RootLabel = cfg.Roots[0].Label
+		}
+	}
 	for _, required := range []struct {
 		name    string
 		missing bool
@@ -86,6 +97,11 @@ func New(cfg Config) (*Service, error) {
 	}
 	if !filepath.IsAbs(cfg.Root) {
 		return nil, errors.New("usage/service: root must be an absolute path")
+	}
+	for _, r := range cfg.Roots {
+		if r.ID == "" || !filepath.IsAbs(r.Path) {
+			return nil, errors.New("usage/service: every configured root needs an ID and absolute path")
+		}
 	}
 	if cfg.Interval < 0 {
 		return nil, errors.New("usage/service: interval must not be negative")
@@ -301,4 +317,109 @@ func (s *Service) progress() progress {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return progress{pending: s.pending, filesTotal: s.filesTotal, filesDone: s.filesDone}
+}
+
+func (s *Service) primaryRootID() string {
+	if len(s.cfg.Roots) > 0 {
+		return s.cfg.Roots[0].ID
+	}
+	return usage.DefaultRootID(usage.ClientClaude)
+}
+
+func (s *Service) activeRoots(settings usage.Settings) []usage.SourceRoot {
+	var base []usage.SourceRoot
+	if len(s.cfg.Roots) > 0 {
+		base = slices.Clone(s.cfg.Roots)
+	} else {
+		base = []usage.SourceRoot{{
+			ID:      usage.DefaultRootID(usage.ClientClaude),
+			Client:  usage.ClientClaude,
+			Kind:    usage.RootDefault,
+			Path:    s.cfg.Root,
+			Label:   s.cfg.RootLabel,
+			Enabled: true,
+		}}
+	}
+	disabled := keySet(settings.DisabledRoots)
+	out := make([]usage.SourceRoot, 0, len(base)+len(settings.CustomRoots))
+	for _, r := range base {
+		_, isOff := disabled[r.ID]
+		r.Enabled = !isOff
+		r.Exists = dirExists(r.Path)
+		if r.Label == "" {
+			r.Label = filepath.Base(r.Path)
+		}
+		out = append(out, r)
+	}
+	for _, c := range settings.CustomRoots {
+		client := c.Client
+		if client == "" {
+			client = usage.ClientAuto
+		}
+		lbl := c.Label
+		if lbl == "" {
+			lbl = filepath.Base(c.Path)
+		}
+		out = append(out, usage.SourceRoot{
+			ID:      c.ID,
+			Client:  client,
+			Kind:    usage.RootCustom,
+			Path:    c.Path,
+			Label:   lbl,
+			Enabled: c.Enabled,
+			Exists:  dirExists(c.Path),
+		})
+	}
+	return out
+}
+
+func dirExists(p string) bool {
+	if p == "" {
+		return false
+	}
+	info, err := os.Stat(p)
+	return err == nil && info.IsDir()
+}
+
+// ErrRootsUnavailable reports that the backing Store does not implement RootStore.
+var ErrRootsUnavailable = errors.New("usage/service: custom roots not supported by store")
+
+// AddCustomRoot registers a user-selected directory for session analysis and
+// debugging, then triggers a background scan pass. Only trusted native/CLI
+// callers invoke it after an OS directory picker or explicit CLI flag.
+func (s *Service) AddCustomRoot(ctx context.Context, path, label string, client usage.AgentClient) (*usage.Status, error) {
+	rs, ok := s.cfg.Store.(RootStore)
+	if !ok {
+		return nil, ErrRootsUnavailable
+	}
+	if path == "" || !filepath.IsAbs(path) {
+		return nil, badRequest("custom root path must be absolute")
+	}
+	clean := filepath.Clean(path)
+	info, err := os.Stat(clean)
+	if err != nil || !info.IsDir() {
+		return nil, badRequest("custom root must be an existing directory")
+	}
+	if client == "" {
+		client = usage.ClientAuto
+	}
+	if !usage.ValidClient(client, true) {
+		return nil, badRequest("unknown client %q", client)
+	}
+	if label == "" {
+		label = filepath.Base(clean)
+	}
+	custom := usage.CustomRoot{
+		ID:      usage.CustomRootID(clean),
+		Client:  client,
+		Path:    clean,
+		Label:   usage.CutLabel(label),
+		Enabled: true,
+	}
+	if err := rs.UpsertCustomRoot(ctx, custom); err != nil {
+		return nil, fmt.Errorf("store custom root: %w", err)
+	}
+	s.invalidate()
+	s.signal()
+	return s.status(ctx)
 }

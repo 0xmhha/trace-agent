@@ -224,6 +224,7 @@ func TestOverviewWorld(t *testing.T) {
 		ModelCalls:    4,
 		ToolCalls:     11,
 		ToolErrors:    2,
+		ToolPending:   2,
 		Subagents:     1,
 		Compactions:   1,
 		ActiveDays:    4,
@@ -240,6 +241,16 @@ func TestOverviewWorld(t *testing.T) {
 			day(6, usage.Bin{}),
 			day(7, usage.Bin{}),
 		},
+		Clients: []usage.ClientUsage{{
+			Client:      usage.ClientClaude,
+			Sessions:    3,
+			Prompts:     4,
+			ModelCalls:  4,
+			ToolCalls:   11,
+			ToolErrors:  2,
+			ToolPending: 2,
+			Tokens:      usage.TokenTotals{Input: 151, Output: 82, CacheRead: 1303, CacheCreate: 264},
+		}},
 		Models: []usage.ModelUsage{
 			{Model: "model-a", Calls: 2, Sessions: 1, Tokens: usage.TokenTotals{Input: 110, Output: 70, CacheRead: 1300, CacheCreate: 200}},
 			{Model: "model-b", Calls: 2, Sessions: 2, Tokens: usage.TokenTotals{Input: 41, Output: 12, CacheRead: 3, CacheCreate: 64}},
@@ -280,7 +291,7 @@ func TestOverviewProjectFilter(t *testing.T) {
 		{Name: "Bash", Category: usage.ToolBuiltin, Calls: 1, Sessions: 1, P50Ms: aggF(1000), P95Ms: aggF(1000)},
 		{Name: "Skill", Category: usage.ToolSkill, Calls: 1, Sessions: 1, P50Ms: aggF(150), P95Ms: aggF(150)},
 	})
-	got.Models, got.Projects, got.Tools, got.Heatmap = nil, nil, nil, nil
+	got.Clients, got.Models, got.Projects, got.Tools, got.Heatmap = nil, nil, nil, nil, nil
 	series := got.Series
 	got.Series = nil
 	aggEqualJSON(t, "scalars", got, usage.Overview{
@@ -410,6 +421,7 @@ func TestOverviewEmptyStore(t *testing.T) {
 	aggEqualJSON(t, "empty overview", got, usage.Overview{
 		Range:    aggWeek.Range,
 		Series:   series,
+		Clients:  []usage.ClientUsage{},
 		Models:   []usage.ModelUsage{},
 		Projects: []usage.ProjectUsage{},
 		Tools:    []usage.ToolUsage{},

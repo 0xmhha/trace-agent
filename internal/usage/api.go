@@ -48,9 +48,11 @@ const (
 	MethodExtEvents    = "extEvents"
 	MethodSetExcluded  = "setExcluded"
 	MethodSetWindow    = "setWindowDays"
-	MethodRescan       = "rescan"
-	MethodClearData    = "clearData"
-	MethodSetExtension = "setExtensionEnabled"
+	MethodRescan         = "rescan"
+	MethodClearData      = "clearData"
+	MethodSetExtension   = "setExtensionEnabled"
+	MethodSetRootEnabled = "setRootEnabled"
+	MethodRemoveRoot     = "removeCustomRoot"
 )
 
 // Limits shared by every implementation.
@@ -132,12 +134,16 @@ type Range struct {
 }
 
 // Query selects the data behind an aggregate view. Project is a project key
-// or empty for all projects. BinHours is the series bucket width; zero lets
-// the store choose 1 for ranges up to two days and 24 otherwise.
+// or empty for all projects. Client filters by agent client ("claude",
+// "antigravity", "codex") when non-empty. RootID filters to one watched root.
+// BinHours is the series bucket width; zero lets the store choose 1 for ranges
+// up to two days and 24 otherwise.
 type Query struct {
-	Range    Range  `json:"range"`
-	Project  string `json:"project,omitempty"`
-	BinHours int    `json:"binHours,omitempty"`
+	Range    Range       `json:"range"`
+	Project  string      `json:"project,omitempty"`
+	Client   AgentClient `json:"client,omitempty"`
+	RootID   string      `json:"rootId,omitempty"`
+	BinHours int         `json:"binHours,omitempty"`
 	// Locale selects the language of generated text (insight titles,
 	// details and recommendations). Empty or unknown means LocaleDefault.
 	Locale Locale `json:"locale,omitempty"`
@@ -250,6 +256,18 @@ type HeatCell struct {
 	Prompts int64 `json:"prompts"`
 }
 
+// ClientUsage aggregates activity by AI coding agent client.
+type ClientUsage struct {
+	Client      AgentClient `json:"client"`
+	Sessions    int64       `json:"sessions"`
+	Prompts     int64       `json:"prompts"`
+	ModelCalls  int64       `json:"modelCalls"`
+	ToolCalls   int64       `json:"toolCalls"`
+	ToolErrors  int64       `json:"toolErrors"`
+	ToolPending int64       `json:"toolPending"`
+	Tokens      TokenTotals `json:"tokens"`
+}
+
 // Overview is the dashboard payload. CostUSD is the sum of client-reported
 // session costs and is nil when no session in the range reported one;
 // CostSessions is the number of sessions that did. CacheHitRatio is
@@ -263,6 +281,7 @@ type Overview struct {
 	ModelCalls    int64          `json:"modelCalls"`
 	ToolCalls     int64          `json:"toolCalls"`
 	ToolErrors    int64          `json:"toolErrors"`
+	ToolPending   int64          `json:"toolPending"`
 	Subagents     int64          `json:"subagents"`
 	Compactions   int64          `json:"compactions"`
 	ActiveDays    int64          `json:"activeDays"`
@@ -271,6 +290,7 @@ type Overview struct {
 	CostSessions  int64          `json:"costSessions"`
 	CacheHitRatio *float64       `json:"cacheHitRatio"`
 	Series        []Bin          `json:"series"`
+	Clients       []ClientUsage  `json:"clients"`
 	Models        []ModelUsage   `json:"models"`
 	Projects      []ProjectUsage `json:"projects"`
 	Tools         []ToolUsage    `json:"tools"`
@@ -312,6 +332,8 @@ const (
 type SessionQuery struct {
 	Range   Range       `json:"range"`
 	Project string      `json:"project,omitempty"`
+	Client  AgentClient `json:"client,omitempty"`
+	RootID  string      `json:"rootId,omitempty"`
 	Sort    SessionSort `json:"sort,omitempty"`
 	Search  string      `json:"search,omitempty"`
 	Limit   int         `json:"limit,omitempty"`
@@ -321,6 +343,8 @@ type SessionQuery struct {
 // SessionRow summarizes one root session including its sub-agents.
 type SessionRow struct {
 	ID          string      `json:"id"`
+	Client      AgentClient `json:"client"`
+	RootID      string      `json:"rootId,omitempty"`
 	Title       string      `json:"title"`
 	ProjectKey  string      `json:"projectKey"`
 	ProjectPath string      `json:"projectPath"`
@@ -332,6 +356,7 @@ type SessionRow struct {
 	ModelCalls  int64       `json:"modelCalls"`
 	ToolCalls   int64       `json:"toolCalls"`
 	ToolErrors  int64       `json:"toolErrors"`
+	ToolPending int64       `json:"toolPending"`
 	Subagents   int64       `json:"subagents"`
 	Compactions int64       `json:"compactions"`
 	Tokens      TokenTotals `json:"tokens"`
@@ -383,10 +408,12 @@ const (
 // SessionRef identifies one session in a request.
 type SessionRef struct {
 	SessionID string `json:"sessionId"`
+	Locale    Locale `json:"locale,omitempty"`
 }
 
 // SessionDetail is the session page payload. Turns holds at most
 // MaxTurnPoints points; TurnsTruncated reports that later calls were dropped.
+// Insights holds debugging and workflow findings specific to this session.
 type SessionDetail struct {
 	Session        SessionRow   `json:"session"`
 	Source         SourceState  `json:"source"`
@@ -400,6 +427,7 @@ type SessionDetail struct {
 	Turns          []TurnPoint  `json:"turns"`
 	TurnsTruncated bool         `json:"turnsTruncated"`
 	ExtSources     []GroupUsage `json:"extSources"`
+	Insights       []Insight    `json:"insights"`
 }
 
 // MaxTurnPoints caps SessionDetail.Turns.
@@ -420,24 +448,43 @@ const (
 	ItemExt        TimelineKind = "ext"
 )
 
+// DeliveryState verifies whether a tool call's response was returned to the LLM.
+type DeliveryState string
+
+// Tool response delivery states.
+const (
+	DeliveryDelivered DeliveryState = "delivered"
+	DeliveryError     DeliveryState = "error"
+	DeliveryPending   DeliveryState = "pending"
+	DeliveryTruncated DeliveryState = "truncated"
+	DeliveryOrphan    DeliveryState = "orphan"
+)
+
 // TimelineRequest selects a page of one transcript stream. AgentID is empty
 // for the root transcript.
 type TimelineRequest struct {
-	SessionID string `json:"sessionId"`
-	AgentID   string `json:"agentId,omitempty"`
-	Cursor    string `json:"cursor,omitempty"`
-	Limit     int    `json:"limit,omitempty"`
+	Client    AgentClient `json:"client,omitempty"`
+	SessionID string      `json:"sessionId"`
+	AgentID   string      `json:"agentId,omitempty"`
+	Cursor    string      `json:"cursor,omitempty"`
+	Limit     int         `json:"limit,omitempty"`
 }
 
 // TimelineTool describes a tool call or its result. Input is the masked,
-// truncated JSON of the call arguments and is empty on a result item.
+// truncated JSON of the call arguments and is empty on a result item. Command
+// holds the masked shell command for shell execution tools across Claude,
+// Antigravity CLI and Codex; Delivery reports whether the response was
+// properly delivered to the model.
 type TimelineTool struct {
-	UseID      string       `json:"useId"`
-	Name       string       `json:"name"`
-	Category   ToolCategory `json:"category"`
-	Input      string       `json:"input,omitempty"`
-	IsError    bool         `json:"isError"`
-	DurationMs *int64       `json:"durationMs,omitempty"`
+	UseID      string        `json:"useId"`
+	Name       string        `json:"name"`
+	Category   ToolCategory  `json:"category"`
+	Command    string        `json:"command,omitempty"`
+	Summary    string        `json:"summary,omitempty"`
+	Input      string        `json:"input,omitempty"`
+	IsError    bool          `json:"isError"`
+	DurationMs *int64        `json:"durationMs,omitempty"`
+	Delivery   DeliveryState `json:"delivery,omitempty"`
 }
 
 // TimelineHook describes one hook run.
@@ -572,13 +619,15 @@ type Insight struct {
 // not be attributed to a sender.
 type InsightInput struct {
 	// Locale selects the language of the generated text.
-	Locale      Locale
-	Range       Range
-	Overview    Overview
-	Tools       Tools
-	Sessions    []SessionRow
-	Ext         []ExtSourceRow
-	ExtRejected int64
+	Locale          Locale
+	Range           Range
+	Overview        Overview
+	Tools           Tools
+	Sessions        []SessionRow
+	ToolSessions    map[string][]string
+	ProgramSessions map[string][]string
+	Ext             []ExtSourceRow
+	ExtRejected     int64
 }
 
 // MaxInsightSessions caps InsightInput.Sessions.
@@ -643,6 +692,37 @@ type ExtPage struct {
 	NextCursor string     `json:"nextCursor,omitempty"`
 }
 
+// RootKind distinguishes built-in client session folders from user-selected ones.
+type RootKind string
+
+// Watched root kinds.
+const (
+	RootDefault RootKind = "default"
+	RootCustom  RootKind = "custom"
+)
+
+// SourceRoot describes one watched transcript directory. Path is kept inside
+// the backend process and never serialized to the WebView; Label is its
+// home-relative display form.
+type SourceRoot struct {
+	ID      string      `json:"id"`
+	Client  AgentClient `json:"client"`
+	Kind    RootKind    `json:"kind"`
+	Path    string      `json:"-"`
+	Label   string      `json:"label"`
+	Enabled bool        `json:"enabled"`
+	Exists  bool        `json:"exists"`
+}
+
+// CustomRoot is a user-selected directory persisted in the usage store.
+type CustomRoot struct {
+	ID      string      `json:"id"`
+	Client  AgentClient `json:"client"`
+	Path    string      `json:"-"`
+	Label   string      `json:"label"`
+	Enabled bool        `json:"enabled"`
+}
+
 // Status is the watch state shown on the settings page and polled by every
 // page. Coverage describes the whole collection window, not a page's range.
 // Scanning is true from the moment a full pass becomes necessary (first run,
@@ -651,16 +731,28 @@ type ExtPage struct {
 // the same period. DataVersion increases only when stored rows change, so
 // pages refetch only when it moves.
 type Status struct {
-	Consent     bool        `json:"consent"`
-	Root        string      `json:"root"`
-	WindowDays  int         `json:"windowDays"`
-	Scanning    bool        `json:"scanning"`
-	FilesTotal  int         `json:"filesTotal"`
-	FilesDone   int         `json:"filesDone"`
-	Coverage    Coverage    `json:"coverage"`
-	Excluded    []string    `json:"excluded"`
-	Extension   ExtEndpoint `json:"extension"`
-	DataVersion int64       `json:"dataVersion"`
+	Consent     bool         `json:"consent"`
+	Root        string       `json:"root"`
+	Roots       []SourceRoot `json:"roots"`
+	WindowDays  int          `json:"windowDays"`
+	Scanning    bool         `json:"scanning"`
+	FilesTotal  int          `json:"filesTotal"`
+	FilesDone   int          `json:"filesDone"`
+	Coverage    Coverage     `json:"coverage"`
+	Excluded    []string     `json:"excluded"`
+	Extension   ExtEndpoint  `json:"extension"`
+	DataVersion int64        `json:"dataVersion"`
+}
+
+// SetRootEnabled toggles collection on one watched root.
+type SetRootEnabled struct {
+	RootID  string `json:"rootId"`
+	Enabled bool   `json:"enabled"`
+}
+
+// RemoveRoot removes a user-selected custom root and its stored data.
+type RemoveRoot struct {
+	RootID string `json:"rootId"`
 }
 
 // SetExcluded is the setExcluded request.
@@ -682,11 +774,13 @@ type SetEnabled struct {
 // Settings is the persisted configuration of the pipeline. ExtPort is zero
 // until the endpoint has bound a port once.
 type Settings struct {
-	Consent    bool
-	WindowDays int
-	ExtEnabled bool
-	ExtPort    int
-	Excluded   []string
+	Consent       bool
+	WindowDays    int
+	ExtEnabled    bool
+	ExtPort       int
+	Excluded      []string
+	DisabledRoots []string
+	CustomRoots   []CustomRoot
 }
 
 // ErrNotFound reports that a requested session or stream is not stored.

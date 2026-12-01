@@ -3,7 +3,9 @@ package db
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"fmt"
+	"slices"
 	"strconv"
 
 	"github.com/0xmhha/trace-agent/internal/usage"
@@ -131,7 +133,216 @@ func (s *Store) Settings(ctx context.Context) (usage.Settings, error) {
 	if out.Excluded, err = s.settingExcluded(ctx); err != nil {
 		return usage.Settings{}, fmt.Errorf("%s: %w", settingOpRead, err)
 	}
+	if out.DisabledRoots, err = s.settingDisabledRoots(ctx, s.db); err != nil {
+		return usage.Settings{}, fmt.Errorf("%s: %w", settingOpRead, err)
+	}
+	if out.CustomRoots, err = s.settingCustomRoots(ctx, s.db); err != nil {
+		return usage.Settings{}, fmt.Errorf("%s: %w", settingOpRead, err)
+	}
 	return out, nil
+}
+
+// storedCustomRoot persists Path inside the private SQLite database while
+// usage.CustomRoot omits Path on JSON responses sent to the WebView.
+type storedCustomRoot struct {
+	ID      string            `json:"id"`
+	Client  usage.AgentClient `json:"client"`
+	Path    string            `json:"path"`
+	Label   string            `json:"label"`
+	Enabled bool              `json:"enabled"`
+}
+
+func (s *Store) settingDisabledRoots(ctx context.Context, q queryer) ([]string, error) {
+	raw, ok, err := readSetting(ctx, q, settingDisabledRoots)
+	if err != nil || !ok || raw == "" {
+		return []string{}, err
+	}
+	var list []string
+	if json.Unmarshal([]byte(raw), &list) != nil {
+		return []string{}, nil
+	}
+	slices.Sort(list)
+	return slices.Compact(list), nil
+}
+
+func (s *Store) settingCustomRoots(ctx context.Context, q queryer) ([]usage.CustomRoot, error) {
+	raw, ok, err := readSetting(ctx, q, settingCustomRoots)
+	if err != nil || !ok || raw == "" {
+		return []usage.CustomRoot{}, err
+	}
+	var stored []storedCustomRoot
+	if json.Unmarshal([]byte(raw), &stored) != nil {
+		return []usage.CustomRoot{}, nil
+	}
+	out := make([]usage.CustomRoot, 0, len(stored))
+	for _, item := range stored {
+		if item.ID == "" || item.Path == "" {
+			continue
+		}
+		out = append(out, usage.CustomRoot{
+			ID:      item.ID,
+			Client:  item.Client,
+			Path:    item.Path,
+			Label:   item.Label,
+			Enabled: item.Enabled,
+		})
+	}
+	return out, nil
+}
+
+// UpsertCustomRoot adds or updates a user-selected session folder.
+func (s *Store) UpsertCustomRoot(ctx context.Context, root usage.CustomRoot) error {
+	if root.ID == "" || root.Path == "" {
+		return fmt.Errorf("upsert custom root: %w", usage.ErrBadRequest)
+	}
+	return s.ingestInTx(ctx, "upsert custom root", func(tx *sql.Tx) error {
+		list, err := s.settingCustomRoots(ctx, tx)
+		if err != nil {
+			return err
+		}
+		replaced := false
+		for i := range list {
+			if list[i].ID == root.ID {
+				list[i] = root
+				replaced = true
+				break
+			}
+		}
+		if !replaced {
+			list = append(list, root)
+		}
+		if err := writeCustomRoots(ctx, tx, list); err != nil {
+			return err
+		}
+		return bump(ctx, tx)
+	})
+}
+
+// RemoveCustomRoot removes a custom folder and deletes every usage row scanned
+// from it in the same transaction.
+func (s *Store) RemoveCustomRoot(ctx context.Context, rootID string) error {
+	if rootID == "" {
+		return fmt.Errorf("remove custom root: %w", usage.ErrBadRequest)
+	}
+	return s.ingestInTx(ctx, "remove custom root", func(tx *sql.Tx) error {
+		list, err := s.settingCustomRoots(ctx, tx)
+		if err != nil {
+			return err
+		}
+		next := make([]usage.CustomRoot, 0, len(list))
+		removed := false
+		for _, item := range list {
+			if item.ID == rootID {
+				removed = true
+				continue
+			}
+			next = append(next, item)
+		}
+		if !removed {
+			return fmt.Errorf("remove custom root %q: %w", rootID, usage.ErrNotFound)
+		}
+		if err := writeCustomRoots(ctx, tx, next); err != nil {
+			return err
+		}
+		if _, err := deleteRootRows(ctx, tx, rootID); err != nil {
+			return err
+		}
+		return bump(ctx, tx)
+	})
+}
+
+// SetRootEnabled enables or disables collection on a default or custom root.
+// Disabling a root deletes its stored rows and cursors so excluded data does
+// not linger.
+func (s *Store) SetRootEnabled(ctx context.Context, rootID string, enabled bool) error {
+	if rootID == "" {
+		return fmt.Errorf("set root enabled: %w", usage.ErrBadRequest)
+	}
+	return s.ingestInTx(ctx, "set root enabled", func(tx *sql.Tx) error {
+		customs, err := s.settingCustomRoots(ctx, tx)
+		if err != nil {
+			return err
+		}
+		for i := range customs {
+			if customs[i].ID == rootID {
+				if customs[i].Enabled == enabled && enabled {
+					return nil
+				}
+				customs[i].Enabled = enabled
+				if err := writeCustomRoots(ctx, tx, customs); err != nil {
+					return err
+				}
+				if !enabled {
+					if _, err := deleteRootRows(ctx, tx, rootID); err != nil {
+						return err
+					}
+				}
+				return bump(ctx, tx)
+			}
+		}
+		disabled, err := s.settingDisabledRoots(ctx, tx)
+		if err != nil {
+			return err
+		}
+		currentlyDisabled := slices.Contains(disabled, rootID)
+		if enabled {
+			if !currentlyDisabled {
+				return nil
+			}
+			disabled = slices.DeleteFunc(disabled, func(id string) bool { return id == rootID })
+		} else {
+			if !currentlyDisabled {
+				disabled = append(disabled, rootID)
+				slices.Sort(disabled)
+			}
+		}
+		encoded, err := json.Marshal(disabled)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, settingUpsertSQL, settingDisabledRoots, string(encoded)); err != nil {
+			return err
+		}
+		if !enabled {
+			if _, err := deleteRootRows(ctx, tx, rootID); err != nil {
+				return err
+			}
+		}
+		return bump(ctx, tx)
+	})
+}
+
+func writeCustomRoots(ctx context.Context, tx *sql.Tx, list []usage.CustomRoot) error {
+	stored := make([]storedCustomRoot, len(list))
+	for i, item := range list {
+		stored[i] = storedCustomRoot{
+			ID:      item.ID,
+			Client:  item.Client,
+			Path:    item.Path,
+			Label:   item.Label,
+			Enabled: item.Enabled,
+		}
+	}
+	encoded, err := json.Marshal(stored)
+	if err != nil {
+		return fmt.Errorf("encode custom roots: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, settingUpsertSQL, settingCustomRoots, string(encoded)); err != nil {
+		return fmt.Errorf("write custom roots: %w", err)
+	}
+	return nil
+}
+
+func deleteRootRows(ctx context.Context, tx *sql.Tx, rootID string) (int64, error) {
+	var deleted int64
+	for _, tbl := range ingestTables() {
+		n, err := ingestExec(ctx, tx, "DELETE FROM "+tbl.name+" WHERE root_id = ?", rootID)
+		if err != nil {
+			return 0, fmt.Errorf("delete %s rows of root: %w", tbl.name, err)
+		}
+		deleted += n
+	}
+	return deleted, nil
 }
 
 // settingExcluded lists the excluded project keys in ascending order. The

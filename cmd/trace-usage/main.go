@@ -18,11 +18,11 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/0xmhha/trace-agent/internal/usage"
 	"github.com/0xmhha/trace-agent/internal/usage/db"
 	"github.com/0xmhha/trace-agent/internal/usage/insight"
+	"github.com/0xmhha/trace-agent/internal/usage/provider"
 	"github.com/0xmhha/trace-agent/internal/usage/service"
-	"github.com/0xmhha/trace-agent/internal/usage/timeline"
-	"github.com/0xmhha/trace-agent/internal/usage/transcript"
 )
 
 // errRootNotDirectory reports a transcript root that is not a directory.
@@ -84,14 +84,35 @@ func tickEvery(interval time.Duration) (<-chan time.Time, func()) {
 // reader and insight rules. There is no extension endpoint. The returned
 // function closes the store.
 func openPipeline(ctx context.Context, p openParams) (usageService, func() error, error) {
-	// The root is checked before the database is created, so that a mistyped
-	// path fails without leaving a file behind.
-	info, err := os.Stat(p.root)
-	if err != nil {
-		return nil, nil, fmt.Errorf("open transcript root: %w", err)
+	var roots []usage.SourceRoot
+	if p.client == "all" {
+		if resolved, rerr := usage.DefaultClientRoots(os.Getenv, os.UserHomeDir); rerr == nil && len(resolved) > 0 {
+			roots = resolved
+		}
 	}
-	if !info.IsDir() {
-		return nil, nil, fmt.Errorf("open transcript root: %w", errRootNotDirectory)
+	if len(roots) == 0 {
+		// The root is checked before the database is created, so that a mistyped
+		// path fails without leaving a file behind.
+		info, err := os.Stat(p.root)
+		if err != nil {
+			return nil, nil, fmt.Errorf("open transcript root: %w", err)
+		}
+		if !info.IsDir() {
+			return nil, nil, fmt.Errorf("open transcript root: %w", errRootNotDirectory)
+		}
+		rootClient := usage.ClientAuto
+		switch usage.AgentClient(p.client) {
+		case usage.ClientClaude, usage.ClientAntigravity, usage.ClientCodex:
+			rootClient = usage.AgentClient(p.client)
+		}
+		roots = []usage.SourceRoot{{
+			ID:      usage.DefaultRootID(usage.EffectiveClient(rootClient)),
+			Client:  rootClient,
+			Kind:    usage.RootDefault,
+			Path:    p.root,
+			Label:   p.rootLabel,
+			Enabled: true,
+		}}
 	}
 	store, err := db.Open(ctx, p.dbPath, p.now)
 	if err != nil {
@@ -106,8 +127,9 @@ func openPipeline(ctx context.Context, p openParams) (usageService, func() error
 		Store:     store,
 		Root:      p.root,
 		RootLabel: p.rootLabel,
-		Scan:      transcript.Scan,
-		Timeline:  timeline.Read,
+		Roots:     roots,
+		Scan:      provider.Scan,
+		Timeline:  provider.Timeline,
 		Evaluate:  insight.Evaluate,
 		Now:       p.now,
 		Location:  p.location,

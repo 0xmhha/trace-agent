@@ -19,6 +19,7 @@ const program = "trace-usage"
 // Flag names.
 const (
 	flagRoot     = "root"
+	flagClient   = "client"
 	flagDB       = "db"
 	flagDays     = "days"
 	flagProject  = "project"
@@ -77,6 +78,7 @@ type environment struct {
 type config struct {
 	root      string
 	rootLabel string
+	client    string
 	dbPath    string
 	days      int
 	project   string
@@ -94,6 +96,7 @@ func parseFlags(args []string, env environment) (config, error) {
 	fs.SetOutput(io.Discard)
 	fs.Usage = func() {}
 	fs.StringVar(&cfg.root, flagRoot, "", "")
+	fs.StringVar(&cfg.client, flagClient, "", "")
 	fs.StringVar(&cfg.dbPath, flagDB, "", "")
 	fs.IntVar(&cfg.days, flagDays, usage.DefaultWindowDays, "")
 	fs.StringVar(&cfg.project, flagProject, "", "")
@@ -115,6 +118,9 @@ func parseFlags(args []string, env environment) (config, error) {
 	if cfg.timeout <= 0 {
 		return config{}, fmt.Errorf("%w: --%s must be positive", errFlagRange, flagTimeout)
 	}
+	if err := validateClientFlag(cfg.client); err != nil {
+		return config{}, err
+	}
 	if err := resolveRoot(&cfg, env); err != nil {
 		return config{}, err
 	}
@@ -124,12 +130,35 @@ func parseFlags(args []string, env environment) (config, error) {
 	return cfg, nil
 }
 
+func validateClientFlag(c string) error {
+	switch c {
+	case "", "all", string(usage.ClientClaude), string(usage.ClientAntigravity), string(usage.ClientCodex), string(usage.ClientAuto):
+		return nil
+	default:
+		return fmt.Errorf("%w: --%s must be claude, antigravity, codex, auto, or all", errFlagRange, flagClient)
+	}
+}
+
 // resolveRoot fills the default root, makes it absolute and derives its
 // label. The home directory is needed only for the default and the label, so
 // an explicit root works without one.
 func resolveRoot(cfg *config, env environment) error {
 	home, homeErr := env.homeDir()
 	if cfg.root == "" {
+		switch cfg.client {
+		case string(usage.ClientAntigravity), string(usage.ClientCodex):
+			roots, err := usage.DefaultClientRoots(env.getenv, env.homeDir)
+			if err != nil {
+				return errNoDefaultRoot
+			}
+			for _, r := range roots {
+				if string(r.Client) == cfg.client && r.Path != "" {
+					cfg.root, cfg.rootLabel = r.Path, r.Label
+					return nil
+				}
+			}
+			return errNoDefaultRoot
+		}
 		switch configDir := env.getenv(envConfigDir); {
 		case configDir != "":
 			cfg.root = filepath.Join(configDir, projectsDir)
@@ -261,6 +290,7 @@ func helpText() string {
 	b.WriteString("Progress and errors go to standard error.\n\nFlags:\n")
 	rows := [][2]string{
 		{"--" + flagRoot + " DIR", fmt.Sprintf("transcript root (default $%s/%s, else %s)", envConfigDir, projectsDir, filepath.Join(homeLabel, defaultConfigDir, projectsDir))},
+		{"--" + flagClient + " NAME", "agent client format: claude, antigravity, codex, auto, or all"},
 		{"--" + flagDB + " FILE", "usage database to create or reuse; it is kept (default: a temporary file, removed on exit)"},
 		{"--" + flagDays + " N", fmt.Sprintf("collection window and report range in local calendar days, today included, %d to %d (default %d)", minDays, usage.MaxWindowDays, usage.DefaultWindowDays)},
 		{"--" + flagProject + " KEY", "limit the report to one project key; the scan still covers every project (default: all)"},
