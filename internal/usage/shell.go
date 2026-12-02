@@ -159,21 +159,16 @@ func UnwrapShellCommand(command string) string {
 	default:
 		return command
 	}
-	sawCommandFlag := false
 	for {
 		flag, ok := words.next()
 		if !ok {
 			return command
 		}
 		if !strings.HasPrefix(flag, "-") {
-			if sawCommandFlag && flag != "" {
-				return flag
-			}
 			return command
 		}
 		// Match -c, -lc, -ic, --command, etc.
 		if flag == "--command" || (len(flag) >= 2 && flag[0] == '-' && flag[1] != '-' && strings.ContainsRune(flag[1:], 'c')) {
-			sawCommandFlag = true
 			inner, ok := words.next()
 			if ok && inner != "" {
 				return inner
