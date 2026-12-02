@@ -50,43 +50,6 @@ func newStreamReader(r io.Reader, base int64, maxLine int) *streamReader {
 	}
 }
 
-// nextScan reads only complete newline-terminated lines (for background Scan:
-// an incomplete trailing line stays unread for the next scan pass).
-func (sr *streamReader) nextScan() (ln rawLine, ok bool, err error) {
-	start := sr.off
-	var buf []byte
-	oversized := false
-	for {
-		frag, isPrefix, readErr := sr.r.ReadLine()
-		if len(frag) > 0 {
-			sr.off += int64(len(frag))
-			if !oversized {
-				if len(buf)+len(frag) > sr.maxLine {
-					oversized = true
-					buf = nil
-				} else {
-					buf = append(buf, frag...)
-				}
-			}
-		}
-		if readErr != nil {
-			if errors.Is(readErr, io.EOF) {
-				// Leave an unterminated trailing line for a later pass.
-				sr.off = start
-				return rawLine{}, false, nil
-			}
-			return rawLine{}, false, readErr
-		}
-		if !isPrefix {
-			// ReadLine consumed \n (or \r\n); determine exact bytes consumed
-			//Wait: bufio.ReadLine strips either "\n" or "\r\n"! Because byte
-			// offsets must be exact, readSlice('\n') is exact!
-			break
-		}
-	}
-	return rawLine{}, false, nil
-}
-
 // readExactLine reads until '\n' or EOF preserving exact byte counts.
 func readExactLine(br *bufio.Reader, maxLine int) (data []byte, size int64, terminated, oversized bool, err error) {
 	for {

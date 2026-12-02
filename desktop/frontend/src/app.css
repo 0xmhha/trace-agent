@@ -179,6 +179,18 @@ header {
 .pageHeader {
   min-height: 3.75rem;
 }
+.pageHeaderTitle {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.navArrows {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
 .pageHeader h1 {
   font-size: 1.3rem;
   letter-spacing: -0.02em;
