@@ -495,8 +495,8 @@ func (s *Store) ToolDeliveries(ctx context.Context, sessionID string) (map[strin
 	defer func() { _ = rows.Close() }()
 	for rows.Next() {
 		var (
-			key               string
-			hasResult, isErr  bool
+			key              string
+			hasResult, isErr bool
 		)
 		if scanErr := rows.Scan(&key, &hasResult, &isErr); scanErr != nil {
 			return nil, fmt.Errorf("read session tool deliveries: %w", scanErr)

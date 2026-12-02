@@ -66,8 +66,10 @@ type agyTokenCounts struct {
 }
 
 type agyUserInput struct {
-	Items         []struct{ Text string `json:"text"` } `json:"items"`
-	WorkspaceURIs []string                              `json:"workspace_uris"`
+	Items []struct {
+		Text string `json:"text"`
+	} `json:"items"`
+	WorkspaceURIs []string `json:"workspace_uris"`
 }
 
 type agyPlannerResp struct {
@@ -173,12 +175,12 @@ var (
 func (antigravityAdapter) Scan(r io.Reader, in usage.ScanInput) (usage.Batch, error) {
 	sr := newStreamReader(r, in.Base, usage.MaxLineBytes)
 	var (
-		batch   usage.Batch
-		session = in.SessionID
-		cwd     string
-		title   string
-		first   time.Time
-		last    time.Time
+		batch    usage.Batch
+		session  = in.SessionID
+		cwd      string
+		title    string
+		first    time.Time
+		last     time.Time
 		hashSeed []byte
 	)
 	for in.MaxBytes <= 0 || (sr.off-in.Base) < in.MaxBytes {

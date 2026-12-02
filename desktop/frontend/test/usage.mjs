@@ -331,6 +331,31 @@ try {
   await kpis()
   await stays('#dashboard', SETTLE_MS)
 
+  // 6. Header Back/Forward buttons and mouse side-buttons (button 3 / 4) navigate cleanly.
+  const backBtn = page.getByRole('button', { name: '이전 화면', exact: true })
+  const fwdBtn = page.getByRole('button', { name: '다음 화면', exact: true })
+  assert.equal(await backBtn.isDisabled(), false)
+  assert.equal(await fwdBtn.isDisabled(), false)
+  await fwdBtn.click()
+  await title('세션').waitFor()
+  await fwdBtn.click()
+  await title('세션 상세').waitFor()
+  // Mouse side-button 3 (Back) returns to Sessions; side-button 4 (Forward) returns to SessionDetail.
+  await page.evaluate(() => {
+    window.dispatchEvent(new MouseEvent('mouseup', { button: 3, bubbles: true }))
+  })
+  await title('세션').waitFor()
+  assert.equal(await hash(), '#sessions')
+  await page.evaluate(() => {
+    window.dispatchEvent(new MouseEvent('mouseup', { button: 4, bubbles: true }))
+  })
+  await title('세션 상세').waitFor()
+  await row('도구 호출', 'Bash').waitFor()
+  // Header Back button steps back cleanly from SessionDetail -> Sessions.
+  await backBtn.click()
+  await title('세션').waitFor()
+  assert.equal(await hash(), '#sessions')
+
   assert.deepEqual((await bridge()).native, [])
   // The pinned language reaches the desktop process, which words the dialogs.
   assert.deepEqual([...new Set((await bridge()).locales)], [KOREAN])

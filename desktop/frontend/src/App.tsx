@@ -22,6 +22,8 @@ import {
 } from './usage'
 import { nativeApi } from './usage/api'
 import { LanguageSelect, t } from './i18n'
+import { installHistoryTracker, installInputNavigation } from './history'
+import { NavButtons } from './NavButtons'
 
 const LANDING_VIEW: UsageView = 'dashboard'
 // The session page has no sidebar entry of its own. It belongs to the list.
@@ -119,12 +121,14 @@ function Sidebar(p: {
  * trace workspace, which is mounted only then.
  */
 export function App() {
+  installHistoryTracker()
   // Only the shell's own navigation and the browser's history moves can
   // change the workspace, so the hash is read again on those and nowhere else.
   const [hash, setHash] = useState(() => location.hash)
   const usage = useMemo(() => usageAt(hash), [hash])
   const main = useRef<HTMLElement>(null),
     refocus = useRef(false)
+  useEffect(() => installInputNavigation(), [])
   useEffect(() => {
     const sync = () => setHash(location.hash)
     window.addEventListener('popstate', sync)
@@ -187,7 +191,10 @@ export function App() {
           {sidebar(null)}
           <div className="workspace">
             <header className="pageHeader">
-              <h1>{usageTitle(usage)}</h1>
+              <div className="pageHeaderTitle">
+                <NavButtons />
+                <h1>{usageTitle(usage)}</h1>
+              </div>
             </header>
             <main ref={main}>
               <UsagePage api={nativeApi} route={usage} navigate={openUsage} />
