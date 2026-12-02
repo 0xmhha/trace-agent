@@ -1,4 +1,5 @@
 import { useRef } from 'react'
+import { canGoBack, goBack } from '../../history'
 import { t, type MessageKey } from '../../i18n'
 import type { ViewProps } from '../index'
 import type { SourceState } from '../types'
@@ -27,7 +28,11 @@ const ID_SLOT = '{id}'
 /** The session detail view: one session's summary, timeline, tools, token flow, sub-agents and extension events. */
 export function SessionDetail(props: ViewProps) {
   const { route, navigate } = props
-  const back = () =>
+  const back = () => {
+    if (canGoBack()) {
+      goBack()
+      return
+    }
     navigate({
       view: 'sessions',
       days: route.days,
@@ -35,6 +40,7 @@ export function SessionDetail(props: ViewProps) {
       client: route.client,
       rootId: route.rootId,
     })
+  }
   if (!route.sessionId)
     return (
       <Card title={t('session.noSessionTitle')}>

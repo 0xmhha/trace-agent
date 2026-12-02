@@ -26,6 +26,7 @@ import {
 } from '../nav'
 import { Screen } from './views/Screen'
 import { t, type MessageKey } from '../i18n'
+import { NavButtons } from '../NavButtons'
 
 type Snapshot = { stamp: Stamp; screen: Row }
 // Changing the inspector or reselecting an open view keeps the same subscription.
@@ -417,13 +418,7 @@ export function TraceWorkspace(p: {
       <div className="workspace">
         <header>
           <div className="filters">
-            <button
-              aria-label={t('shell.back')}
-              disabled={history.length <= 1}
-              onClick={() => history.back()}
-            >
-              ←
-            </button>
+            <NavButtons />
             <label>
               {t('shell.period')}{' '}
               <select
