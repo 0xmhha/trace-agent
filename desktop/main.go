@@ -178,8 +178,9 @@ func runDesktop(dir string, storage vault, id string, ready func(context.Context
 		return err
 	}
 	return wails.Run(&options.App{Title: "Trace Agent", Width: 1220, Height: 800, MinWidth: 640, MinHeight: 480, BackgroundColour: options.NewRGB(245, 245, 241), AssetServer: &assetserver.Options{Assets: assets}, OnStartup: func(ctx context.Context) { b.ctx = ctx }, OnDomReady: func(ctx context.Context) {
+		installMouseNavMonitor(ctx)
 		if ready != nil {
 			ready(ctx, b)
 		}
-	}, Bind: []interface{}{b}, SingleInstanceLock: &options.SingleInstanceLock{UniqueId: id}})
+	}, OnShutdown: func(context.Context) { removeMouseNavMonitor() }, Bind: []interface{}{b}, SingleInstanceLock: &options.SingleInstanceLock{UniqueId: id}})
 }
